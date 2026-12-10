@@ -1,0 +1,196 @@
+// Run: node tests/trace.test.js
+// Uses made-up app names and IDs in the same shape as the real RequestLogging lines.
+const assert = require("assert");
+const T = require("../public/trace.js");
+
+const P = "[Default] info [DemoApp] [trace-aaaa] [1111222233334444] c.e.f.l.RequestLogging - ";
+const LOG = [
+  "10/03/26.301 " + P + "==============request begin=============",
+  "10/03/26.302 " + P + "URI : https://api.example.test/create",
+  "10/03/26.303 " + P + "Method : POST",
+  "10/03/26.304 " + P + 'Headers : [Accept:"application/json"]',
+  "10/03/26.305 " + P + 'Requst body:{"serviceRequestHeader":"{"applicationCode":"AAA","applicationSubCode":"BBB"}}',
+  "10/03/26.306 " + P + "==============request end=============",
+  "10/03/26.307 " + P + "==============response begin=============",
+  "10/03/26.308 " + P + "Status code : 200 OK ",
+  "10/03/26.309 " + P + "Status text : OK ",
+  "10/03/26.310 " + P + 'Headers : [Accept:"application/json"]body:{"serviceRequestHeader":"{"applicationCode":"AAA","applicationSubCode":"BBB"}}',
+  "10/03/26.311 " + P + 'Response body:{"serviceResponseHeader":"{"applicationCode":"AAA","applicationSubCode":"BBB"}}',
+  "10/03/26.312 " + P + "==============response end=============",
+];
+
+// parseLine
+const p = T.parseLine(LOG[1]);
+assert.deepStrictEqual(
+  [p.ts, p.thread, p.level, p.app, p.traceId, p.spanId, p.logger, p.message],
+  ["10/03/26.301".replace("301", "302"), "Default", "info", "DemoApp", "trace-aaaa", "1111222233334444",
+   "c.e.f.l.RequestLogging", "URI : https://api.example.test/create"]);
+assert.strictEqual(T.parseLine("random text"), null);
+
+// One event per line, newest first (as Splunk returns them), with _time.
+const base = Date.parse("2026-03-10T10:00:00.301Z");
+const events = LOG.map((raw, i) => ({ _raw: raw, _time: new Date(base + i).toISOString() })).reverse();
+let r = T.parseEvents(events);
+assert.strictEqual(r.calls.length, 1);
+assert.strictEqual(r.unmatched, 0);
+let c = r.calls[0];
+assert.strictEqual(c.uri, "https://api.example.test/create");
+assert.strictEqual(c.method, "POST");
+assert.strictEqual(c.status, "200 OK");
+assert.strictEqual(c.statusText, "OK");
+assert.strictEqual(c.traceId, "trace-aaaa");
+assert.strictEqual(c.app, "DemoApp");
+assert.strictEqual(c.request.headers, '[Accept:"application/json"]');
+assert.ok(c.request.body.startsWith('{"serviceRequestHeader"'));
+assert.strictEqual(c.response.headers, '[Accept:"application/json"]');
+assert.ok(c.response.body.startsWith('{"serviceResponseHeader"'), "explicit Response body wins");
+assert.deepStrictEqual(c.complete, { request: true, response: true });
+assert.strictEqual(c.durationMs, 11);
+assert.strictEqual(c.lines.length, 12);
+
+// Whole log in one multi-line event, no _time: order comes from the lines.
+r = T.parseEvents([{ _raw: LOG.join("\n") }]);
+assert.strictEqual(r.calls.length, 1);
+assert.strictEqual(r.calls[0].method, "POST");
+assert.strictEqual(r.calls[0].durationMs, null); // no _time -> duration unknown
+
+// Two interleaved calls with different IDs, plus noise and a call that starts mid-way.
+const P2 = P.replace("trace-aaaa", "trace-bbbb");
+const mixed = [
+  "10/03/26.301 " + P + "==============request begin=============",
+  "10/03/26.301 " + P2 + "==============request begin=============",
+  "10/03/26.302 " + P2 + "Method : GET",
+  "10/03/26.302 " + P + "Method : POST",
+  "some unrelated line",
+  "10/03/26.303 " + P2 + "==============response begin=============",
+  "10/03/26.304 " + P2 + "Status code : 404 Not Found",
+  "10/03/26.305 " + P2 + "==============response end=============",
+];
+r = T.parseEvents([{ _raw: mixed.join("\n") }]);
+assert.strictEqual(r.calls.length, 2);
+assert.strictEqual(r.unmatched, 1);
+const byTrace = Object.fromEntries(r.calls.map((x) => [x.traceId, x]));
+assert.strictEqual(byTrace["trace-aaaa"].method, "POST");
+assert.strictEqual(byTrace["trace-aaaa"].complete.response, false);
+assert.strictEqual(byTrace["trace-bbbb"].method, "GET");
+assert.strictEqual(byTrace["trace-bbbb"].status, "404 Not Found");
+
+// Truncated log starting mid-call still yields a call.
+r = T.parseEvents([{ _raw: LOG.slice(7).join("\n") }]);
+assert.strictEqual(r.calls.length, 1);
+assert.strictEqual(r.calls[0].status, "200 OK");
+
+// Same IDs, two calls one after another.
+r = T.parseEvents([{ _raw: LOG.concat(LOG).join("\n") }]);
+assert.strictEqual(r.calls.length, 2);
+
+// Several sections in one extract: same IDs twice in a row, then a different call,
+// one Splunk event per line, newest first. Run with both millisecond _time and with
+// _time only to the second (all equal), where order must come from the log timestamps.
+function section(prefix, startMs, uri, method, status) {
+  const ts = (n) => "10/03/26." + String(startMs + n).padStart(3, "0") + " ";
+  return [
+    ts(0) + prefix + "==============request begin=============",
+    ts(1) + prefix + "URI : " + uri,
+    ts(2) + prefix + "Method : " + method,
+    ts(3) + prefix + 'Requst body:{"step":"' + uri + '"}',
+    ts(4) + prefix + "==============request end=============",
+    ts(5) + prefix + "==============response begin=============",
+    ts(6) + prefix + "Status code : " + status,
+    ts(7) + prefix + 'Response body:{"done":"' + uri + '"}',
+    ts(8) + prefix + "==============response end=============",
+  ];
+}
+const PB = P.replace("trace-aaaa", "trace-bbbb").replace("1111222233334444", "5555666677778888");
+const multi = []
+  .concat(section(P, 100, "https://api.example.test/one", "POST", "200 OK"))
+  .concat(section(P, 200, "https://api.example.test/two", "GET", "200 OK"))
+  .concat(section(PB, 300, "https://api.example.test/three", "PUT", "500 Internal Server Error"));
+for (const msTime of [true, false]) {
+  const evs = multi.map((raw, i) => ({
+    _raw: raw,
+    _time: msTime ? new Date(base + i).toISOString() : "2026-03-10T10:00:00.000Z",
+  })).reverse();
+  r = T.parseEvents(evs);
+  assert.strictEqual(r.calls.length, 3, "msTime=" + msTime);
+  assert.deepStrictEqual(r.calls.map((x) => x.uri.split("/").pop()), ["one", "two", "three"]);
+  assert.deepStrictEqual(r.calls.map((x) => x.method), ["POST", "GET", "PUT"]);
+  assert.deepStrictEqual(r.calls.map((x) => T.statusClass(x.status)), ["2xx", "2xx", "5xx"]);
+  r.calls.forEach((x) => {
+    const name = x.uri.split("/").pop();
+    assert.strictEqual(x.request.body, '{"step":"https://api.example.test/' + name + '"}');
+    assert.strictEqual(x.response.body, '{"done":"https://api.example.test/' + name + '"}');
+    assert.deepStrictEqual(x.complete, { request: true, response: true });
+    assert.strictEqual(x.lines.length, 9);
+  });
+}
+// Same extract as one multi-line event.
+r = T.parseEvents([{ _raw: multi.join("\n") }]);
+assert.deepStrictEqual(r.calls.map((x) => x.method), ["POST", "GET", "PUT"]);
+
+// Marker lines with any number of "=" (long markers as in the real logs), trailing spaces.
+const LONG = "==========================";
+const LONG_END = "=============================================";
+const longLog = LOG.map((l) => l
+  .replace("==============request begin=============", LONG + "request begin" + LONG_END)
+  .replace("==============request end=============", LONG + "request end" + LONG_END + "  ")
+  .replace("==============response begin=============", LONG + "response begin" + LONG_END)
+  .replace("==============response end=============", LONG + "response end" + LONG_END));
+assert.ok(longLog[0].endsWith("==========================request begin============================================="));
+r = T.parseEvents([{ _raw: longLog.join("\n") }]);
+assert.strictEqual(r.calls.length, 1);
+assert.strictEqual(r.unmatched, 0);
+assert.deepStrictEqual(r.calls[0].complete, { request: true, response: true });
+assert.strictEqual(r.calls[0].status, "200 OK");
+// Exact marker lines from the real logs (response markers have a different "=" count).
+const realMarkers = LOG.map((l) => l
+  .replace("==============request begin=============", "==========================request begin=============================================")
+  .replace("==============request end=============", "==========================request end=============================================")
+  .replace("==============response begin=============", "===========================response begin==========================================")
+  .replace("==============response end=============", "===========================response end=========================================="));
+r = T.parseEvents([{ _raw: realMarkers.join("\n") }]);
+assert.strictEqual(r.calls.length, 1);
+assert.strictEqual(r.unmatched, 0);
+assert.deepStrictEqual(r.calls[0].complete, { request: true, response: true });
+assert.ok(r.calls[0].response.body.startsWith('{"serviceResponseHeader"'));
+
+// Long and short markers mixed across sections.
+r = T.parseEvents([{ _raw: longLog.concat(LOG).join("\n") }]);
+assert.strictEqual(r.calls.length, 2);
+
+// formatBody
+let f = T.formatBody('{"a":1}');
+assert.strictEqual(f.text, '{\n  "a": 1\n}');
+assert.strictEqual(f.note, "");
+f = T.formatBody('{"serviceRequestHeader":"{"applicationCode":"AAA","applicationSubCode":"BBB"}}');
+assert.deepStrictEqual(JSON.parse(f.text), { serviceRequestHeader: { applicationCode: "AAA", applicationSubCode: "BBB" } });
+assert.ok(f.note.includes("not valid JSON"));
+f = T.formatBody("{broken");
+assert.strictEqual(f.text, "{broken");
+assert.ok(f.note.includes("Not valid JSON"));
+assert.deepStrictEqual(T.formatBody("plain text"), { text: "plain text", note: "" });
+assert.deepStrictEqual(T.formatBody(""), { text: "", note: "" });
+
+// formatBody with masking: masked after formatting, including keys inside the
+// repaired nested object; unformattable bodies are masked as logged.
+const M = require("../public/mask.js");
+const rules = [
+  { enabled: true, type: "json", pattern: "accountNo", mode: "last4" },
+  { enabled: true, type: "json", pattern: "pin", mode: "fixed" },
+];
+const mask = (t) => M.applyRules(t, rules, "s");
+f = T.formatBody('{"serviceRequestHeader":"{"accountNo":"0123456789","pin":1234}}', mask);
+assert.deepStrictEqual(JSON.parse(f.text), { serviceRequestHeader: { accountNo: "******6789", pin: "********" } });
+assert.ok(!f.text.includes("0123456789") && !f.text.includes("1234"));
+f = T.formatBody('{"accountNo":"0123456789", broken', mask);
+assert.strictEqual(f.text, '{"accountNo":"******6789", broken');
+f = T.formatBody('plain pin text', mask); // no JSON key -> unchanged
+assert.strictEqual(f.text, "plain pin text");
+assert.deepStrictEqual(T.formatBody("", mask), { text: "", note: "" });
+
+// statusClass
+assert.strictEqual(T.statusClass("200 OK"), "2xx");
+assert.strictEqual(T.statusClass("503"), "5xx");
+assert.strictEqual(T.statusClass(""), "");
+
+console.log("trace.test.js: all passed");

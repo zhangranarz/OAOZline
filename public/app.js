@@ -2,6 +2,688 @@
 
 const $ = (id) => document.getElementById(id);
 
+/* ---------- Tabs ----------
+ * Each tablist has data-group; its tabs are in display order and the first is
+ * the default. A tab "x" shows panel "panel-x". The address keeps the main tab
+ * and, where there is one, its sub-tab: #settings, #trace/masking, #trace/analysis.
+ */
+const tabGroups = {}; // group -> [tab names]
+const current = {};   // group -> selected tab name
+document.querySelectorAll("[role=tablist][data-group]").forEach((list) => {
+  const names = [...list.querySelectorAll(":scope > [role=tab]")].map((b) => b.dataset.tab);
+  tabGroups[list.dataset.group] = names;
+  current[list.dataset.group] = names[0];
+});
+
+function selectTab(group, name) {
+  const names = tabGroups[group];
+  if (!names.includes(name)) name = names[0];
+  current[group] = name;
+  for (const t of names) {
+    const on = t === name;
+    $("tab-" + t).setAttribute("aria-selected", String(on));
+    $("tab-" + t).tabIndex = on ? 0 : -1;
+    $("panel-" + t).hidden = !on;
+  }
+}
+
+function writeHash() {
+  const main = current.main;
+  const hash = "#" + main + (tabGroups[main] ? "/" + current[main] : "");
+  if (location.hash !== hash) history.replaceState(null, "", hash);
+}
+
+function readHash() {
+  const [main, sub] = location.hash.slice(1).split("/");
+  selectTab("main", main);
+  if (tabGroups[current.main]) selectTab(current.main, sub);
+  writeHash();
+}
+
+document.querySelectorAll("[role=tablist][data-group]").forEach((list) => {
+  const group = list.dataset.group;
+  list.querySelectorAll(":scope > [role=tab]").forEach((btn) => {
+    btn.addEventListener("click", () => { selectTab(group, btn.dataset.tab); writeHash(); });
+    btn.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      const names = tabGroups[group];
+      const i = names.indexOf(btn.dataset.tab);
+      const next = names[(i + (e.key === "ArrowRight" ? 1 : names.length - 1)) % names.length];
+      selectTab(group, next);
+      writeHash();
+      $("tab-" + next).focus();
+    });
+  });
+});
+window.addEventListener("hashchange", readHash);
+readHash();
+
+/* ---------- Splunk Setup tab: sources ---------- */
+const SPL_KEY = "oaozline.splunk.v2"; // v2: Country/OAO table (v1 had Label/Source)
+const S = window.OAOZSplunk;
+let splCfg = loadSplunkConfig();
+
+function loadSplunkConfig() {
+  try {
+    const raw = localStorage.getItem(SPL_KEY);
+    if (raw) {
+      const cfg = JSON.parse(raw);
+      if (cfg && Array.isArray(cfg.sources)) {
+        const merged = Object.assign(S.clone(S.DEFAULT_CONFIG), cfg);
+        // Older saves had one free-text "filter"; carry it over as the first term.
+        if (!Array.isArray(cfg.terms)) merged.terms = [String(cfg.filter || "")];
+        delete merged.filter;
+        if (!merged.terms.length) merged.terms = [""];
+        return merged;
+      }
+    }
+  } catch (e) { /* bad JSON or storage blocked: fall back to default */ }
+  return S.clone(S.DEFAULT_CONFIG);
+}
+
+function saveSplunkConfig() {
+  try { localStorage.setItem(SPL_KEY, JSON.stringify(splCfg)); } catch (e) { /* storage blocked */ }
+}
+
+const TRASH_SVG =
+  '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/>' +
+  '<path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/>' +
+  '<path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
+
+function renderSourceRows() {
+  const tbody = $("src-rows");
+  tbody.textContent = "";
+  splCfg.sources.forEach((src, i) => {
+    const tr = document.createElement("tr");
+    tr.className = src.enabled === false ? "off" : "";
+
+    const on = document.createElement("input");
+    on.type = "checkbox";
+    on.checked = src.enabled !== false;
+    on.setAttribute("aria-label", "Select " + (src.country || "row " + (i + 1)));
+    on.addEventListener("change", () => {
+      src.enabled = on.checked;
+      tr.className = on.checked ? "" : "off";
+      onSplunkChange();
+    });
+
+    const country = document.createElement("input");
+    country.type = "text";
+    country.value = src.country || "";
+    country.placeholder = "e.g. SG";
+    country.setAttribute("aria-label", "Country, row " + (i + 1));
+    country.addEventListener("input", () => {
+      src.country = country.value;
+      on.setAttribute("aria-label", "Select " + (src.country || "row " + (i + 1)));
+      onSplunkChange();
+    });
+
+    const source = document.createElement("input");
+    source.type = "text";
+    source.value = src.source || "";
+    source.placeholder = "/var/xx/log/pods/spl-banking-*log";
+    source.setAttribute("aria-label", "OAO source path, row " + (i + 1));
+    source.addEventListener("input", () => { src.source = source.value; onSplunkChange(); });
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "icon-btn";
+    del.title = "Remove row";
+    del.setAttribute("aria-label", "Remove row " + (i + 1));
+    del.innerHTML = TRASH_SVG;
+    del.addEventListener("click", () => {
+      splCfg.sources.splice(i, 1);
+      renderSourceRows();
+      onSplunkChange();
+    });
+
+    for (const el of [on, country, source, del]) {
+      const td = document.createElement("td");
+      td.appendChild(el);
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  });
+}
+
+function renderTermRows() {
+  const ul = $("term-rows");
+  ul.textContent = "";
+  splCfg.terms.forEach((term, i) => {
+    const li = document.createElement("li");
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.value = term;
+    input.placeholder = i === 0 ? "e.g. ERROR or a reference number" : "Another term";
+    input.setAttribute("aria-label", "Search term " + (i + 1));
+    input.addEventListener("input", () => { splCfg.terms[i] = input.value; onSplunkChange(); });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); addTerm(); }
+    });
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "icon-btn";
+    del.title = "Remove term";
+    del.setAttribute("aria-label", "Remove search term " + (i + 1));
+    del.innerHTML = TRASH_SVG;
+    del.addEventListener("click", () => {
+      splCfg.terms.splice(i, 1);
+      if (!splCfg.terms.length) splCfg.terms.push(""); // always keep one box
+      renderTermRows();
+      onSplunkChange();
+    });
+
+    li.append(input, del);
+    ul.appendChild(li);
+  });
+}
+
+function addTerm() {
+  splCfg.terms.push("");
+  renderTermRows();
+  onSplunkChange();
+  const inputs = $("term-rows").querySelectorAll("input");
+  inputs[inputs.length - 1].focus();
+}
+
+function renderSplunkFields() {
+  $("spl-index").value = splCfg.index || "";
+  $("spl-earliest").value = splCfg.earliest || "";
+  renderSourceRows();
+  renderTermRows();
+  renderQuery();
+}
+
+function renderQuery() {
+  const q = S.buildQuery(splCfg);
+  $("spl-query").textContent = q || "(select at least one country in Splunk Setup)";
+  updateSelectionUI();
+}
+
+function updateSelectionUI() {
+  const rows = splCfg.sources;
+  const picked = rows.filter((s) => s.enabled !== false && String(s.source || "").trim());
+  const nOn = rows.filter((s) => s.enabled !== false).length;
+  const all = $("src-all");
+  all.checked = rows.length > 0 && nOn === rows.length;
+  all.indeterminate = nOn > 0 && nOn < rows.length;
+  $("src-summary").textContent = picked.length
+    ? "Selected: " + picked.map((s) => String(s.country || "").trim() || "(no country)").join(", ")
+    : "No country selected";
+}
+
+function onSplunkChange() {
+  saveSplunkConfig();
+  renderQuery();
+}
+
+$("spl-index").addEventListener("input", (e) => { splCfg.index = e.target.value; onSplunkChange(); });
+$("spl-earliest").addEventListener("change", (e) => { splCfg.earliest = e.target.value; onSplunkChange(); });
+$("term-add").addEventListener("click", addTerm);
+$("src-add").addEventListener("click", () => {
+  splCfg.sources.push({ enabled: true, country: "", source: "" });
+  renderSourceRows();
+  onSplunkChange();
+  const inputs = $("src-rows").querySelectorAll('input[type="text"]');
+  inputs[inputs.length - 2].focus(); // new row's Country cell
+});
+$("src-all").addEventListener("change", (e) => {
+  splCfg.sources.forEach((s) => { s.enabled = e.target.checked; });
+  renderSourceRows();
+  onSplunkChange();
+});
+
+$("src-reset").addEventListener("click", () => {
+  if (!confirm("Replace your table with the default SG/MY list?")) return;
+  splCfg = S.clone(S.DEFAULT_CONFIG);
+  renderSplunkFields();
+  saveSplunkConfig();
+});
+$("spl-copy").addEventListener("click", async () => {
+  const btn = $("spl-copy");
+  const q = S.buildQuery(splCfg);
+  if (!q) return;
+  try {
+    await navigator.clipboard.writeText(q);
+    btn.textContent = "Copied";
+  } catch (e) {
+    const range = document.createRange();
+    range.selectNodeContents($("spl-query"));
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    btn.textContent = "Press Ctrl+C";
+  }
+  setTimeout(() => { btn.textContent = "Copy"; }, 1500);
+});
+
+renderSplunkFields();
+
+/* ---------- Splunk Setup tab: connection + Run in Splunk ---------- */
+const CONN_KEY = "oaozline.conn"; // password is never saved
+const MODE_INFO = {
+  web: {
+    port: "8000",
+    placeholder: "https://splunk.example.com:8000",
+  },
+  rest: {
+    port: "8089",
+    placeholder: "https://splunk.example.com:8089",
+  },
+};
+let conn = loadConn();
+
+function loadConn() {
+  const d = { mode: "web", url: "", username: "", count: "100", acceptSelfSigned: true };
+  try {
+    const saved = JSON.parse(localStorage.getItem(CONN_KEY) || "null");
+    if (saved && typeof saved === "object") {
+      delete saved.password;
+      delete saved.insecure; // old "Skip certificate check" setting; replaced by acceptSelfSigned (default on)
+      Object.assign(d, saved);
+    }
+  } catch (e) { /* bad JSON or storage blocked */ }
+  if (!MODE_INFO[d.mode]) d.mode = "web";
+  return d;
+}
+
+function saveConn() {
+  const { mode, url, username, count, acceptSelfSigned } = conn;
+  try { localStorage.setItem(CONN_KEY, JSON.stringify({ mode, url, username, count, acceptSelfSigned })); } catch (e) { /* storage blocked */ }
+}
+
+function renderConn() {
+  document.querySelectorAll('input[name="spl-mode"]').forEach((r) => { r.checked = r.value === conn.mode; });
+  $("conn-url").value = conn.url;
+  $("conn-url").placeholder = MODE_INFO[conn.mode].placeholder;
+  $("conn-user").value = conn.username;
+  $("conn-count").value = conn.count;
+  $("conn-selfsigned").checked = conn.acceptSelfSigned !== false;
+}
+
+document.querySelectorAll('input[name="spl-mode"]').forEach((r) => {
+  r.addEventListener("change", () => {
+    const from = MODE_INFO[conn.mode].port;
+    conn.mode = r.value;
+    // Switching mode swaps the default port in the URL (8000 <-> 8089).
+    const u = S.checkUrl(conn.url);
+    if (u && u.port === from) {
+      u.port = MODE_INFO[conn.mode].port;
+      conn.url = u.origin + u.pathname.replace(/\/$/, "");
+    }
+    saveConn();
+    renderConn();
+    hideRunMessage();
+  });
+});
+$("conn-url").addEventListener("input", (e) => { conn.url = e.target.value.trim(); saveConn(); });
+$("conn-user").addEventListener("input", (e) => { conn.username = e.target.value; saveConn(); });
+$("conn-count").addEventListener("change", (e) => { conn.count = e.target.value; saveConn(); });
+$("conn-selfsigned").addEventListener("change", (e) => { conn.acceptSelfSigned = e.target.checked; saveConn(); });
+
+function showRunMessage(text, kind) {
+  const p = $("run-msg");
+  p.textContent = text;
+  p.className = "run-msg" + (kind ? " " + kind : "");
+  p.hidden = false;
+}
+function hideRunMessage() { $("run-msg").hidden = true; }
+
+// Checks before running. The settings live on the Splunk Setup tab and the Run
+// button on API Trace, so the message says where to go instead of moving focus.
+function setupProblem() {
+  if (!S.activeSources(splCfg).length) return "Select at least one country in Splunk Setup first.";
+  if (!S.checkUrl(conn.url)) return "Enter the Splunk URL in Splunk Setup, e.g. " + MODE_INFO[conn.mode].placeholder;
+  if (!conn.username) return "Enter your Splunk username in Splunk Setup.";
+  if (!$("conn-pass").value) return "Enter your Splunk password in Splunk Setup.";
+  return "";
+}
+
+async function runInSplunk() {
+  const query = S.buildQuery(splCfg);
+  const problem = setupProblem();
+  if (problem) return showRunMessage(problem, "bad");
+  const password = $("conn-pass").value;
+
+  const btn = $("spl-run");
+  btn.disabled = true;
+  showRunMessage("Running in Splunk…");
+  const started = performance.now();
+  try {
+    const r = await fetch("/api/splunk/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: conn.mode, url: conn.url, username: conn.username, password,
+        query, count: Number(conn.count), insecure: conn.acceptSelfSigned !== false,
+      }),
+    });
+    let j;
+    try { j = await r.json(); } catch (e) { j = { ok: false, error: "The OAOZline server sent an unreadable reply (HTTP " + r.status + ")." }; }
+    if (!j.ok) throw new Error(j.error || "Search failed (HTTP " + r.status + ").");
+    const secs = ((performance.now() - started) / 1000).toFixed(1);
+    renderResults(j, secs);
+    const extra = j.messages && j.messages.length ? " Splunk says: " + j.messages.join("; ") : "";
+    showRunMessage("Done: " + j.count + " event" + (j.count === 1 ? "" : "s") + " in " + secs + " s." + extra, "ok");
+  } catch (e) {
+    const msg = e instanceof TypeError ? "Cannot reach the OAOZline server. Is server.py still running?" : e.message;
+    showRunMessage(msg, "bad");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+const PREFERRED_COLS = ["_time", "host", "source", "sourcetype", "_raw"];
+const MAX_COLS = 8;
+
+function pickColumns(fields) {
+  const cols = PREFERRED_COLS.filter((f) => fields.includes(f));
+  for (const f of fields) {
+    if (cols.length >= MAX_COLS) break;
+    if (!cols.includes(f) && f[0] !== "_") cols.push(f);
+  }
+  // Keep _raw last: it is the widest column.
+  const i = cols.indexOf("_raw");
+  if (i !== -1) cols.push(cols.splice(i, 1)[0]);
+  return cols;
+}
+
+let lastResults = null; // kept so the table can be re-masked when rules change
+
+function renderResults(data, secs) {
+  lastResults = { data, secs };
+  const masking = $("results-mask").checked;
+  const show = (text) => (masking ? M.applyRules(text, maskRules, SALT) : text);
+  const cols = pickColumns(data.fields || []);
+  const head = $("results-head");
+  const body = $("results-body");
+  head.textContent = "";
+  body.textContent = "";
+
+  const tr = document.createElement("tr");
+  for (const c of cols) {
+    const th = document.createElement("th");
+    th.textContent = c;
+    tr.appendChild(th);
+  }
+  head.appendChild(tr);
+
+  for (const row of data.results || []) {
+    const r = document.createElement("tr");
+    for (const c of cols) {
+      const td = document.createElement("td");
+      const v = row[c];
+      td.textContent = show(Array.isArray(v) ? v.join("\n") : v == null ? "" : String(v));
+      if (c === "_raw") td.className = "raw";
+      else if (c === "_time") td.className = "time";
+      r.appendChild(td);
+    }
+    body.appendChild(r);
+  }
+  if (!(data.results || []).length) {
+    const r = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = Math.max(cols.length, 1);
+    td.textContent = "No events matched.";
+    r.appendChild(td);
+    body.appendChild(r);
+  }
+
+  $("results-info").textContent = data.count + " event" + (data.count === 1 ? "" : "s") + " · " + secs + " s";
+  $("results-card").hidden = false;
+  renderAnalysis(data, show);
+}
+
+/* ---------- API Trace > API Analysis ---------- */
+const T = window.OAOZTrace;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+// One side (request or response) of a call: headers and formatted body.
+const maskAlways = (text) => M.applyRules(text, maskRules, SALT);
+
+function apiSide(title, part, show) {
+  const box = el("div");
+  box.appendChild(el("h3", null, title));
+  box.appendChild(el("div", "lbl", "Headers"));
+  box.appendChild(el("pre", null, show(part.headers) || "—"));
+  box.appendChild(el("div", "lbl", maskRules.some((r) => r.enabled !== false && String(r.pattern || "").trim())
+    ? "Body · masked" : "Body"));
+  // Bodies are always masked with the Data Masking rules, whatever the Results checkbox says.
+  const f = T.formatBody(part.body, maskAlways);
+  box.appendChild(el("pre", null, f.text || "—"));
+  if (f.note) box.appendChild(el("p", "note", f.note));
+  return box;
+}
+
+function renderAnalysis(data, show) {
+  const list = $("api-calls");
+  list.textContent = "";
+  const r = T.parseEvents(data.results || []);
+  $("api-empty").hidden = r.calls.length > 0;
+  if (!r.calls.length) {
+    $("api-empty").textContent = "No API calls (RequestLogging request/response lines) found in " +
+      (data.results || []).length + " event" + ((data.results || []).length === 1 ? "" : "s") + ".";
+  }
+  $("api-expand").hidden = $("api-collapse").hidden = r.calls.length < 2;
+  const ok = r.calls.filter((c) => T.statusClass(c.status) === "2xx").length;
+  $("api-info").textContent = r.calls.length
+    ? r.calls.length + " call" + (r.calls.length === 1 ? "" : "s") + " · " + ok + " OK · " + (r.calls.length - ok) + " other"
+    : "";
+
+  r.calls.forEach((c, i) => {
+    const d = el("details", "api-call");
+    if (r.calls.length === 1) d.open = true;
+    const s = el("summary");
+    s.appendChild(el("span", "api-num", "#" + (i + 1)));
+    s.appendChild(el("span", "pill method", c.method || "?"));
+    s.appendChild(el("span", "api-uri", show(c.uri) || "(no URI logged)"));
+    const sc = T.statusClass(c.status);
+    s.appendChild(el("span", "pill " + (sc ? "s" + sc : "incomplete"), c.status || (c.complete.response ? "no status" : "no response")));
+    // 0 ms usually means Splunk's _time has no milliseconds, so leave it out.
+    const meta = [c.startTs, c.traceId, c.durationMs ? c.durationMs + " ms" : ""].filter(Boolean).join(" · ");
+    s.appendChild(el("span", "api-meta", show(meta)));
+    d.appendChild(s);
+
+    const body = el("div", "api-body");
+    body.appendChild(apiSide("Request", c.request, show));
+    body.appendChild(apiSide("Response" + (c.statusText ? " · " + c.statusText : ""), c.response, show));
+    d.appendChild(body);
+
+    const lines = el("details", "api-lines");
+    lines.appendChild(el("summary", null, "Log lines (" + c.lines.length + ")"));
+    // The log lines contain the bodies too, so they are always masked as well.
+    lines.appendChild(el("pre", null, maskAlways(c.lines.join("\n"))));
+    d.appendChild(lines);
+    list.appendChild(d);
+  });
+}
+
+$("api-expand").addEventListener("click", () => {
+  document.querySelectorAll("#api-calls > .api-call").forEach((d) => { d.open = true; });
+});
+$("api-collapse").addEventListener("click", () => {
+  document.querySelectorAll("#api-calls > .api-call").forEach((d) => { d.open = false; });
+});
+$("spl-run").addEventListener("click", runInSplunk);
+renderConn();
+
+/* ---------- API Trace > Data Masking ---------- */
+const M = window.OAOZMask;
+const MASK_KEY = "oaozline.masking.v1";
+// Random per page load: "Hash token" stays consistent while you look at the page,
+// but can't be looked up by hashing guesses of short values (PINs, account numbers).
+const SALT = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+let maskRules = loadMaskRules();
+
+function loadMaskRules() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(MASK_KEY) || "null");
+    if (Array.isArray(saved)) return saved;
+  } catch (e) { /* bad JSON or storage blocked */ }
+  return M.clone(M.PRESET_RULES);
+}
+
+function saveMaskRules() {
+  try { localStorage.setItem(MASK_KEY, JSON.stringify(maskRules)); } catch (e) { /* storage blocked */ }
+}
+
+function makeSelect(options, value, label) {
+  const sel = document.createElement("select");
+  sel.setAttribute("aria-label", label);
+  for (const o of options) {
+    const opt = document.createElement("option");
+    opt.value = o.id;
+    opt.textContent = o.label;
+    sel.appendChild(opt);
+  }
+  sel.value = value;
+  return sel;
+}
+
+const PATTERN_HINT = { json: "e.g. accountNumber", xml: "e.g. AccountNo", text: "exact text to hide" };
+
+function renderMaskRows() {
+  const tbody = $("mask-rows");
+  tbody.textContent = "";
+  maskRules.forEach((rule, i) => {
+    const tr = document.createElement("tr");
+    tr.className = rule.enabled === false ? "off" : "";
+
+    const on = document.createElement("input");
+    on.type = "checkbox";
+    on.checked = rule.enabled !== false;
+    on.setAttribute("aria-label", "Use rule " + (i + 1));
+    on.addEventListener("change", () => {
+      rule.enabled = on.checked;
+      tr.className = on.checked ? "" : "off";
+      onMaskChange();
+    });
+
+    const type = makeSelect(M.TYPES, rule.type, "Match by, rule " + (i + 1));
+    const pattern = document.createElement("input");
+    pattern.type = "text";
+    pattern.value = rule.pattern || "";
+    pattern.placeholder = PATTERN_HINT[rule.type] || "";
+    pattern.spellcheck = false;
+    pattern.setAttribute("aria-label", "JSON key, XML tag or text, rule " + (i + 1));
+    type.addEventListener("change", () => {
+      rule.type = type.value;
+      pattern.placeholder = PATTERN_HINT[rule.type] || "";
+      onMaskChange();
+    });
+    pattern.addEventListener("input", () => { rule.pattern = pattern.value; onMaskChange(); });
+
+    const mode = makeSelect(M.MODES, rule.mode, "Masking mode, rule " + (i + 1));
+    mode.addEventListener("change", () => { rule.mode = mode.value; onMaskChange(); });
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "icon-btn";
+    del.title = "Remove rule";
+    del.setAttribute("aria-label", "Remove rule " + (i + 1));
+    del.innerHTML = TRASH_SVG;
+    del.addEventListener("click", () => {
+      maskRules.splice(i, 1);
+      renderMaskRows();
+      onMaskChange();
+    });
+
+    for (const el of [on, type, pattern, mode, del]) {
+      const td = document.createElement("td");
+      td.appendChild(el);
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  });
+  updateMaskSummary();
+}
+
+function updateMaskSummary() {
+  const n = maskRules.length;
+  const nOn = maskRules.filter((r) => r.enabled !== false).length;
+  $("mask-all").checked = n > 0 && nOn === n;
+  $("mask-all").indeterminate = nOn > 0 && nOn < n;
+  $("mask-summary").textContent = nOn + " of " + n + " rule" + (n === 1 ? "" : "s") + " in use";
+}
+
+function renderModeRows() {
+  const tbody = $("mode-rows");
+  tbody.textContent = "";
+  for (const m of M.MODES) {
+    const tr = document.createElement("tr");
+    const name = document.createElement("td");
+    name.textContent = m.label;
+    const ex = document.createElement("td");
+    const out = M.maskValue(m.example, m.id, SALT);
+    ex.append(m.example);
+    const arrow = document.createElement("span");
+    arrow.className = "arrow";
+    arrow.textContent = "→";
+    ex.append(arrow, out === "" ? "(empty)" : out);
+    const use = document.createElement("td");
+    use.textContent = m.use;
+    tr.append(name, ex, use);
+    tbody.appendChild(tr);
+  }
+}
+
+// Made-up sample data covering each rule type.
+const MASK_SAMPLE = [
+  '{"customerName":"Jane Doe","email":"jane.doe@example.com","accountNumber":"0123456789",',
+  ' "cardNumber":"4111111111111111","pin":"1234","amount":150.25,"sessionId":"SESSION-0042"}',
+  "",
+  '<Request><CustName>Jane Doe</CustName><AccountNo>0123456789</AccountNo><Password>S3cret!</Password></Request>',
+  "",
+  'INFO payload={\\"accountNo\\":\\"0123456789\\",\\"otp\\":987654}',
+].join("\n");
+
+function renderTry() {
+  $("mask-out").textContent = M.applyRules($("mask-in").value, maskRules, SALT);
+}
+
+function onMaskChange() {
+  saveMaskRules();
+  updateMaskSummary();
+  renderTry();
+  if (lastResults) renderResults(lastResults.data, lastResults.secs); // bodies are always masked
+}
+
+$("mask-add").addEventListener("click", () => {
+  maskRules.push({ enabled: true, type: "json", pattern: "", mode: "fixed" });
+  renderMaskRows();
+  onMaskChange();
+  const inputs = $("mask-rows").querySelectorAll('input[type="text"]');
+  inputs[inputs.length - 1].focus();
+});
+$("mask-all").addEventListener("change", (e) => {
+  maskRules.forEach((r) => { r.enabled = e.target.checked; });
+  renderMaskRows();
+  onMaskChange();
+});
+$("mask-reset").addEventListener("click", () => {
+  if (!confirm("Replace your masking rules with the preset list?")) return;
+  maskRules = M.clone(M.PRESET_RULES);
+  renderMaskRows();
+  onMaskChange();
+});
+$("mask-in").addEventListener("input", renderTry);
+$("results-mask").addEventListener("change", () => {
+  if (lastResults) renderResults(lastResults.data, lastResults.secs);
+});
+
+$("mask-in").value = MASK_SAMPLE;
+renderMaskRows();
+renderModeRows();
+renderTry();
+
+/* ---------- Server status ---------- */
 async function checkHealth() {
   const badge = $("status");
   try {
@@ -15,23 +697,4 @@ async function checkHealth() {
   }
 }
 
-async function run() {
-  const btn = $("run");
-  btn.disabled = true;
-  try {
-    const r = await fetch("/api/echo", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: $("input").value }),
-    });
-    const j = await r.json();
-    $("output").textContent = JSON.stringify(j, null, 2);
-  } catch (e) {
-    $("output").textContent = "Error: " + e.message;
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-$("run").addEventListener("click", run);
 checkHealth();

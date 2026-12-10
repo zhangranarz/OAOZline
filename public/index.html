@@ -9,23 +9,232 @@
 <body>
   <header>
     <h1>OAOZline</h1>
+    <nav class="tabs" role="tablist" aria-label="Sections" data-group="main">
+      <button class="tab" role="tab" id="tab-settings" data-tab="settings" aria-controls="panel-settings">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+        <span>Splunk Setup</span>
+      </button>
+      <button class="tab" role="tab" id="tab-trace" data-tab="trace" aria-controls="panel-trace">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <polyline points="3 12 7 12 10 4 14 20 17 12 21 12"/>
+        </svg>
+        <span>API Trace</span>
+      </button>
+    </nav>
     <span id="status" class="badge">checking…</span>
   </header>
 
   <main>
-    <section class="card">
-      <h2>Input</h2>
-      <label for="input">Enter text</label>
-      <textarea id="input" rows="6" placeholder="Type something…"></textarea>
-      <button id="run">Run</button>
+    <section class="panel" role="tabpanel" id="panel-trace" aria-labelledby="tab-trace" hidden>
+      <div class="card">
+        <h2>Splunk Search</h2>
+        <div>
+          <label id="terms-label">Extra search terms <span class="hint">(optional; each is added in "quotes", all must match)</span></label>
+          <ul id="term-rows" class="term-list" aria-labelledby="terms-label"></ul>
+          <button id="term-add" class="ghost" type="button">+ Add term</button>
+        </div>
+
+        <div class="card-head spaced">
+          <label for="spl-query">Generated query</label>
+          <div class="row-actions">
+            <button id="spl-copy" class="ghost" type="button">Copy</button>
+            <button id="spl-run" class="primary" type="button">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span>Run in Splunk</span>
+            </button>
+          </div>
+        </div>
+        <pre id="spl-query" class="query" tabindex="0"></pre>
+        <p id="run-msg" class="run-msg" role="status" hidden></p>
+      </div>
+
+      <div class="card" id="results-card" hidden>
+        <div class="card-head">
+          <h2>Results</h2>
+          <div class="row-actions">
+            <label class="radio hint"><input type="checkbox" id="results-mask" checked> Mask with Data Masking rules</label>
+            <span id="results-info" class="hint"></span>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="results-table">
+            <thead id="results-head"></thead>
+            <tbody id="results-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <nav class="subtabs" role="tablist" aria-label="API Trace" data-group="trace">
+        <button class="tab sub" role="tab" id="tab-masking" data-tab="masking" aria-controls="panel-masking">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/>
+            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/>
+            <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/>
+            <line x1="1" y1="1" x2="23" y2="23"/>
+          </svg>
+          <span>Data Masking</span>
+        </button>
+        <button class="tab sub" role="tab" id="tab-analysis" data-tab="analysis" aria-controls="panel-analysis">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"/>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            <polyline points="7 12 9.5 9.5 11.5 11.5 15 8"/>
+          </svg>
+          <span>API Analysis</span>
+        </button>
+      </nav>
+
+      <section class="panel" role="tabpanel" id="panel-masking" aria-labelledby="tab-masking">
+        <div class="card">
+          <div class="card-head">
+            <h2>Masking Rules</h2>
+            <button id="mask-reset" class="ghost" type="button">Reset to presets</button>
+          </div>
+          <table class="src-table mask-table">
+            <thead>
+              <tr>
+                <th class="col-on"><input type="checkbox" id="mask-all" aria-label="Use all rules"></th>
+                <th class="col-type">Match by</th>
+                <th>JSON key / XML tag / Exact text</th>
+                <th class="col-mode">Masking mode</th>
+                <th class="col-act"><span class="sr-only">Remove</span></th>
+              </tr>
+            </thead>
+            <tbody id="mask-rows"></tbody>
+          </table>
+          <div class="row-actions">
+            <button id="mask-add" class="ghost" type="button">+ Add rule</button>
+            <span id="mask-summary" class="hint"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Masking Modes</h2>
+          <table class="results-table modes-table">
+            <thead><tr><th>Mode</th><th>Example</th><th>Good for</th></tr></thead>
+            <tbody id="mode-rows"></tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <h2>Try It</h2>
+          <div class="fields try-grid">
+            <div>
+              <label for="mask-in">Sample text <span class="hint">(not saved)</span></label>
+              <textarea id="mask-in" rows="9" spellcheck="false"></textarea>
+            </div>
+            <div>
+              <label for="mask-out">Masked</label>
+              <pre id="mask-out" class="query try-out"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" role="tabpanel" id="panel-analysis" aria-labelledby="tab-analysis" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h2>API Calls</h2>
+            <div class="row-actions">
+              <span id="api-info" class="hint"></span>
+              <button id="api-expand" class="ghost" type="button" hidden>Expand all</button>
+              <button id="api-collapse" class="ghost" type="button" hidden>Collapse all</button>
+            </div>
+          </div>
+          <p id="api-empty" class="hint api-empty">Run in Splunk to see the API calls from the log.</p>
+          <div id="api-calls" class="api-calls"></div>
+        </div>
+      </section>
     </section>
 
-    <section class="card">
-      <h2>Result</h2>
-      <pre id="output">No result yet.</pre>
+    <section class="panel" role="tabpanel" id="panel-settings" aria-labelledby="tab-settings">
+      <div class="card">
+        <h2>Splunk Connection</h2>
+        <fieldset class="mode">
+          <legend>Run with</legend>
+          <label class="radio"><input type="radio" name="spl-mode" value="web"> Splunk Web <span class="hint">(8000)</span></label>
+          <label class="radio"><input type="radio" name="spl-mode" value="rest"> REST API <span class="hint">(8089)</span></label>
+        </fieldset>
+
+        <label for="conn-url">Splunk URL</label>
+        <input id="conn-url" type="text" autocomplete="url" spellcheck="false">
+
+        <div class="fields spaced">
+          <div>
+            <label for="conn-user">Username</label>
+            <input id="conn-user" type="text" autocomplete="username" spellcheck="false">
+          </div>
+          <div>
+            <label for="conn-pass">Password <span class="hint">(not saved)</span></label>
+            <input id="conn-pass" type="password" autocomplete="current-password">
+          </div>
+        </div>
+        <div class="fields">
+          <div>
+            <label for="conn-count">Max results</label>
+            <select id="conn-count">
+              <option value="50">50</option>
+              <option value="100">100</option>
+              <option value="500">500</option>
+              <option value="1000">1000</option>
+              <option value="0">No limit</option>
+            </select>
+          </div>
+          <div class="check-cell">
+            <label class="radio"><input type="checkbox" id="conn-selfsigned" checked> Accept a self-signed certificate</label>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Splunk Sources</h2>
+          <button id="src-reset" class="ghost" type="button">Reset to default</button>
+        </div>
+
+        <div class="fields">
+          <div>
+            <label for="spl-earliest">Time range</label>
+            <select id="spl-earliest">
+              <option value="-15m">Last 15 minutes</option>
+              <option value="-1h">Last 1 hour</option>
+              <option value="-4h">Last 4 hours</option>
+              <option value="-24h">Last 24 hours</option>
+              <option value="-7d">Last 7 days</option>
+              <option value="">No time limit (use Splunk picker)</option>
+            </select>
+          </div>
+          <div>
+            <label for="spl-index">Index <span class="hint">(optional)</span></label>
+            <input id="spl-index" type="text" placeholder="e.g. main">
+          </div>
+        </div>
+
+        <table class="src-table">
+          <thead>
+            <tr>
+              <th class="col-on"><input type="checkbox" id="src-all" aria-label="Select all countries"></th>
+              <th class="col-label">Country</th>
+              <th>OAO</th>
+              <th class="col-act"><span class="sr-only">Remove</span></th>
+            </tr>
+          </thead>
+          <tbody id="src-rows"></tbody>
+        </table>
+        <div class="row-actions">
+          <button id="src-add" class="ghost" type="button">+ Add row</button>
+          <span id="src-summary" class="hint"></span>
+        </div>
+      </div>
     </section>
   </main>
 
+  <script src="splunk.js"></script>
+  <script src="mask.js"></script>
+  <script src="trace.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
