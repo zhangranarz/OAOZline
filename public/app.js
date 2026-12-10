@@ -505,6 +505,21 @@ function renderAnalysis(data, show) {
   });
 }
 
+// Results: expand / hide the table (remembered in this browser).
+const RESULTS_OPEN_KEY = "oaozline.resultsOpen";
+function setResultsOpen(open) {
+  $("results-wrap").hidden = !open;
+  $("results-card").classList.toggle("collapsed", !open);
+  const btn = $("results-toggle");
+  btn.setAttribute("aria-expanded", String(open));
+  btn.querySelector("span").textContent = open ? "Hide" : "Show";
+  try { localStorage.setItem(RESULTS_OPEN_KEY, open ? "1" : "0"); } catch (e) { /* storage blocked */ }
+}
+$("results-toggle").addEventListener("click", () => setResultsOpen($("results-wrap").hidden));
+let resultsOpen = true;
+try { resultsOpen = localStorage.getItem(RESULTS_OPEN_KEY) !== "0"; } catch (e) { /* storage blocked */ }
+setResultsOpen(resultsOpen);
+
 $("api-expand").addEventListener("click", () => {
   document.querySelectorAll("#api-calls > .api-call").forEach((d) => { d.open = true; });
 });

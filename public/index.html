@@ -57,9 +57,13 @@
           <div class="row-actions">
             <label class="radio hint"><input type="checkbox" id="results-mask" checked> Mask with Data Masking rules</label>
             <span id="results-info" class="hint"></span>
+            <button id="results-toggle" class="ghost toggle" type="button" aria-expanded="true" aria-controls="results-wrap">
+              <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              <span>Hide</span>
+            </button>
           </div>
         </div>
-        <div class="table-wrap">
+        <div class="table-wrap" id="results-wrap">
           <table class="results-table">
             <thead id="results-head"></thead>
             <tbody id="results-body"></tbody>

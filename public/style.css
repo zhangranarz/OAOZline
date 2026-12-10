@@ -77,6 +77,11 @@ button.primary .icon { width: 14px; height: 14px; fill: currentColor; stroke: no
 .run-msg { margin: 10px 0 0; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border); font-size: 14px; }
 .run-msg.ok { border-color: var(--ok); color: var(--ok); }
 .run-msg.bad { border-color: var(--bad); color: var(--bad); }
+button.toggle { display: inline-flex; align-items: center; gap: 4px; }
+button.toggle .icon { width: 14px; height: 14px; transition: transform .15s; }
+button.toggle[aria-expanded="false"] .icon { transform: rotate(-90deg); }
+#results-card.collapsed .card-head { margin-bottom: 0; }
+.table-wrap[hidden] { display: none; }
 .table-wrap { overflow: auto; max-height: 520px; border: 1px solid var(--border); border-radius: 6px; }
 .results-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .results-table th { position: sticky; top: 0; background: var(--card); text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
