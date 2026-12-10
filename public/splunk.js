@@ -13,6 +13,10 @@
     uriEnabled: true,
     uriTerms: ["/api/", "URI"],
     uriPipeline: '| rex field=_raw "(?i)\\bURI\\s*:\\s*(?<URI>https?://[^\\s\\]\\}\\"]+)" | table _time URI',
+    // Overall performance query: base query + terms + perfTerms + perfPipeline
+    perfEnabled: true,
+    perfTerms: ["startTime::", "endTime::", "diffTime in ms::"],
+    perfPipeline: '| rex field=_raw "(?<Endpoint>/\\S+)\\s*\\|\\s*startTime::\\s*(?<startTime>\\d+)\\s+endTime::\\s*(?<endTime>\\d+)\\s+diffTime in ms::\\s*(?<diffTime>\\d+)" | table Endpoint startTime endTime diffTime',
     sources: [
       { enabled: true, country: "SG", source: "/var/sg/log/pods/spl-banking-*log" },
       { enabled: false, country: "MY", source: "/var/my/log/pods/spl-banking-*log" },
@@ -65,14 +69,23 @@
    * terms) and the pipeline appended as typed ("| " added if missing).
    * Empty when no source is selected.
    */
-  function buildUriQuery(config) {
+  function buildExtraQuery(config, termsKey, pipeKey) {
     const base = buildQuery(Object.assign({}, config, {
-      terms: [].concat(config.terms || [], config.uriTerms || []),
+      terms: [].concat(config.terms || [], config[termsKey] || []),
     }));
     if (!activeSources(config).length) return "";
-    let pipe = String(config.uriPipeline || "").trim();
+    let pipe = String(config[pipeKey] || "").trim();
     if (pipe && pipe[0] !== "|") pipe = "| " + pipe;
     return pipe ? base + " " + pipe : base;
+  }
+
+  function buildUriQuery(config) {
+    return buildExtraQuery(config, "uriTerms", "uriPipeline");
+  }
+
+  // Overall performance query, built the same way as the URI list query.
+  function buildPerfQuery(config) {
+    return buildExtraQuery(config, "perfTerms", "perfPipeline");
   }
 
   // Parse a Splunk URL; returns a URL object for http(s) with a host, else null.
@@ -89,7 +102,7 @@
     return JSON.parse(JSON.stringify(obj));
   }
 
-  const api = { DEFAULT_CONFIG, quote, activeSources, activeTerms, buildQuery, buildUriQuery, checkUrl, clone };
+  const api = { DEFAULT_CONFIG, quote, activeSources, activeTerms, buildQuery, buildUriQuery, buildPerfQuery, checkUrl, clone };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OAOZSplunk = api;
 })(typeof window !== "undefined" ? window : this);

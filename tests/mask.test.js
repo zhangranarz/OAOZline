@@ -62,6 +62,30 @@ assert.strictEqual(M.applyRules("id A.B1 and A.B1 but a.b1, AxB1", [R("text", "A
 // Disabled and blank rules do nothing.
 assert.strictEqual(M.applyRules('{"pin":"1"}', [R("json", "pin", "fixed", false), R("json", "  ", "fixed")]), '{"pin":"1"}');
 
+// Replace with text: typed text, blank -> [MASKED], escaped for JSON / XML.
+const RR = (type, pattern, replacement) => ({ enabled: true, type, pattern, mode: "replace", replacement });
+assert.strictEqual(M.maskValue("x", "replace", "s", "<hidden>"), "<hidden>");
+assert.strictEqual(M.maskValue("x", "replace", "s", ""), "[MASKED]");
+assert.strictEqual(M.maskValue("x", "replace", "s"), "[MASKED]");
+assert.strictEqual(M.applyRules('{"pin":"1234","n":5}', [RR("json", "pin", "PIN-HIDDEN")]), '{"pin":"PIN-HIDDEN","n":5}');
+assert.strictEqual(M.applyRules('{"otp":987654}', [RR("json", "otp", "")]), '{"otp":"[MASKED]"}');
+// Quotes and backslashes in the typed text keep the JSON valid.
+const outJson = M.applyRules('{"pin":"1234"}', [RR("json", "pin", 'say "no" \\ ok')]);
+assert.deepStrictEqual(JSON.parse(outJson), { pin: 'say "no" \\ ok' });
+// Escaped JSON inside a log line: still parses after unescaping once.
+const outEsc = M.applyRules('payload={\\"pin\\":\\"1234\\"}', [RR("json", "pin", 'a"b')]);
+assert.deepStrictEqual(JSON.parse(JSON.parse('"' + outEsc.slice("payload=".length) + '"')), { pin: 'a"b' });
+// XML: < > & are escaped; escaped XML gets double escaping.
+assert.strictEqual(M.applyRules("<Password>x</Password>", [RR("xml", "Password", "<none> & gone")]),
+  "<Password>&lt;none&gt; &amp; gone</Password>");
+assert.strictEqual(M.applyRules("&lt;Password&gt;x&lt;/Password&gt;", [RR("xml", "Password", "<n>")]),
+  "&lt;Password&gt;&amp;lt;n&amp;gt;&lt;/Password&gt;");
+// Exact text: inserted as typed.
+assert.strictEqual(M.applyRules("id SECRET-1 here", [RR("text", "SECRET-1", "<ID>")]), "id <ID> here");
+// Other modes are not escaped (unchanged behaviour).
+assert.strictEqual(M.applyRules('{"name":"Jane \\"JD\\" Doe"}', [R("json", "name", "firstlast")]),
+  '{"name":"J*************e"}');
+
 // Presets are well-formed.
 const typeIds = M.TYPES.map((t) => t.id);
 const modeIds = M.MODES.map((m) => m.id);

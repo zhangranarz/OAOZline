@@ -198,7 +198,46 @@
     return m ? m[1] + "xx" : "";
   }
 
-  const api = { parseLine, parseEvents, formatBody, mapUris, statusClass };
+  // Overall performance rows from the timing search (Endpoint, startTime, endTime, diffTime).
+  // Fields are picked by name, case-insensitively, else by position among non-internal fields.
+  // diffTime falls back to endTime - startTime. Rows keep Splunk's order sorted by start.
+  function num(v) {
+    const s = String(Array.isArray(v) ? v[0] : v == null ? "" : v).trim();
+    return s !== "" && isFinite(s) ? Number(s) : null;
+  }
+  function perfRows(results, fields) {
+    const pub = (fields || []).filter((f) => f[0] !== "_");
+    const find = (name, pos) => (fields || []).find((f) => f.toLowerCase() === name.toLowerCase()) || pub[pos];
+    const fE = find("Endpoint", 0), fS = find("startTime", 1), fEnd = find("endTime", 2), fD = find("diffTime", 3);
+    const rows = (results || []).map((row, i) => {
+      const ep = row[fE];
+      const start = num(row[fS]), end = num(row[fEnd]);
+      let diff = num(row[fD]);
+      if (diff == null && start != null && end != null) diff = end - start;
+      return { i, endpoint: String(Array.isArray(ep) ? ep[0] : ep == null ? "" : ep), start, end, diff };
+    });
+    rows.sort((a, b) => (a.start == null ? Infinity : a.start) - (b.start == null ? Infinity : b.start) || a.i - b.i);
+    return rows;
+  }
+  function perfStats(rows) {
+    const d = rows.map((r) => r.diff).filter((x) => x != null);
+    if (!d.length) return { count: rows.length, timed: 0, total: 0, avg: null, min: null, max: null, slowest: -1 };
+    const total = d.reduce((a, b) => a + b, 0);
+    const max = Math.max.apply(null, d);
+    return {
+      count: rows.length, timed: d.length, total, avg: total / d.length,
+      min: Math.min.apply(null, d), max, slowest: rows.findIndex((r) => r.diff === max),
+    };
+  }
+  // Epoch text: > 1e12 is ms, > 1e9 is seconds; anything else is shown as is.
+  function epochMs(n) {
+    if (n == null) return null;
+    if (n > 1e12) return n;
+    if (n > 1e9) return n * 1000;
+    return null;
+  }
+
+  const api = { parseLine, parseEvents, formatBody, mapUris, statusClass, perfRows, perfStats, epochMs };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OAOZTrace = api;
 })(typeof window !== "undefined" ? window : this);

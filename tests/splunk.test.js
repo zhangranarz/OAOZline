@@ -52,6 +52,18 @@ assert.strictEqual(S.buildUriQuery(Object.assign({}, u, { sources: [] })), "");
 // Old saved configs without uri fields still work.
 assert.strictEqual(S.buildUriQuery({ earliest: "", sources: [{ source: "/x" }], terms: ["S1"] }), 'source="/x" "S1"');
 
+// Overall performance query: default terms + corrected rex pipeline.
+assert.strictEqual(S.buildPerfQuery(u),
+  'source="/var/sg/log/pods/spl-banking-*log" earliest=-24h "AAAAAAAAA" "startTime::" "endTime::" "diffTime in ms::" ' +
+  '| rex field=_raw "(?<Endpoint>/\\S+)\\s*\\|\\s*startTime::\\s*(?<startTime>\\d+)\\s+endTime::\\s*(?<endTime>\\d+)' +
+  '\\s+diffTime in ms::\\s*(?<diffTime>\\d+)" | table Endpoint startTime endTime diffTime');
+// The default rex extracts all four fields from a timing line.
+const perfRe = new RegExp(/rex field=_raw "(.*)" \| table/.exec(S.DEFAULT_CONFIG.perfPipeline)[1]);
+const pm = perfRe.exec("INFO c.e.Timing - /api/v1/create | startTime:: 1773108000301 endTime:: 1773108000412 diffTime in ms:: 111");
+assert.deepStrictEqual({ ...pm.groups },
+  { Endpoint: "/api/v1/create", startTime: "1773108000301", endTime: "1773108000412", diffTime: "111" });
+assert.strictEqual(S.buildPerfQuery(Object.assign({}, u, { sources: [] })), "");
+
 // Splunk URL check.
 assert.ok(S.checkUrl("https://h:8089"));
 assert.strictEqual(S.checkUrl("h:8089"), null);

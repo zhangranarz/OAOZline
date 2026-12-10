@@ -93,14 +93,23 @@
     { id: "remove", label: "Remove value", example: "anything",
       use: "Values you never want to see; leaves the key or tag empty",
       fn: () => "" },
+    { id: "replace", label: "Replace with text", example: "S3cret!Pass",
+      use: "Your own text, typed next to the mode (blank gives [MASKED])",
+      fn: (v, salt, text) => (text == null || String(text) === "" ? "[MASKED]" : String(text)) },
   ];
   const MODE_BY_ID = {};
   MODES.forEach((m) => { MODE_BY_ID[m.id] = m; });
 
-  function maskValue(value, mode, salt) {
+  // replacement: the text for the "replace" mode (ignored by the other modes).
+  function maskValue(value, mode, salt, replacement) {
     const m = MODE_BY_ID[mode] || MODE_BY_ID.fixed;
-    return m.fn(String(value), salt);
+    return m.fn(String(value), salt, replacement);
   }
+
+  // Escaping for typed replacement text, so it can't break the JSON / XML around it.
+  const jsonEsc = (s) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  const xmlEsc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const same = (s) => s;
 
   /* ---------- Rules ---------- */
   const TYPES = [
@@ -142,20 +151,24 @@
   function applyRule(text, rule, salt) {
     const pattern = String(rule.pattern || "").trim();
     if (!pattern || rule.enabled === false) return text;
-    const mask = (v) => maskValue(v, rule.mode, salt);
+    // Only typed replacement text needs escaping; the other modes keep or star the
+    // value's own characters, which are already valid where they stand.
+    const typed = rule.mode === "replace";
+    const mask = (v, esc) => (typed ? esc || same : same)(maskValue(v, rule.mode, salt, rule.replacement));
     const k = escapeRe(pattern);
 
     if (rule.type === "json") {
+      const escJson2 = (s) => jsonEsc(jsonEsc(s)); // a string inside an escaped JSON string
       // Escaped JSON inside a log line:  \"key\":\"value\"  and  \"key\":123
       text = text.replace(new RegExp('(\\\\"' + "(" + k + ')\\\\"\\s*:\\s*)\\\\"(.*?)\\\\"', "gi"),
-        (all, pre, key, v) => pre + '\\"' + mask(v) + '\\"');
+        (all, pre, key, v) => pre + '\\"' + mask(v, escJson2) + '\\"');
       text = text.replace(new RegExp('(\\\\"' + "(" + k + ')\\\\"\\s*:\\s*)(' + NUM + ")", "gi"),
-        (all, pre, key, v) => pre + '\\"' + mask(v) + '\\"');
+        (all, pre, key, v) => pre + '\\"' + mask(v, escJson2) + '\\"');
       // Plain JSON:  "key": "value"  and  "key": 123  (numbers become masked strings)
       text = text.replace(new RegExp('("(' + k + ')"\\s*:\\s*)"((?:[^"\\\\]|\\\\.)*)"', "gi"),
-        (all, pre, key, v) => pre + '"' + mask(v) + '"');
+        (all, pre, key, v) => pre + '"' + mask(v, jsonEsc) + '"');
       text = text.replace(new RegExp('("(' + k + ')"\\s*:\\s*)(' + NUM + ")", "gi"),
-        (all, pre, key, v) => pre + '"' + mask(v) + '"');
+        (all, pre, key, v) => pre + '"' + mask(v, jsonEsc) + '"');
       return text;
     }
 
@@ -163,10 +176,10 @@
       const tag = "((?:[\\w.-]+:)?" + k + ")";
       // <Tag attr="x">value</Tag>
       text = text.replace(new RegExp("<" + tag + "(\\s[^<>]*)?>([^<]*)</((?:[\\w.-]+:)?" + k + ")\\s*>", "gi"),
-        (all, open, attrs, v, close) => "<" + open + (attrs || "") + ">" + mask(v) + "</" + close + ">");
+        (all, open, attrs, v, close) => "<" + open + (attrs || "") + ">" + mask(v, xmlEsc) + "</" + close + ">");
       // Escaped: &lt;Tag&gt;value&lt;/Tag&gt;
       text = text.replace(new RegExp("&lt;" + tag + "((?:\\s(?:(?!&gt;)[^<])*)?)&gt;((?:(?!&lt;)[^<])*)&lt;/((?:[\\w.-]+:)?" + k + ")\\s*&gt;", "gi"),
-        (all, open, attrs, v, close) => "&lt;" + open + (attrs || "") + "&gt;" + mask(v) + "&lt;/" + close + "&gt;");
+        (all, open, attrs, v, close) => "&lt;" + open + (attrs || "") + "&gt;" + mask(v, (s) => xmlEsc(xmlEsc(s))) + "&lt;/" + close + "&gt;");
       return text;
     }
 

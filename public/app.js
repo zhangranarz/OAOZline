@@ -25,6 +25,7 @@ function selectTab(group, name) {
     $("tab-" + t).tabIndex = on ? 0 : -1;
     $("panel-" + t).hidden = !on;
   }
+  if (group === "main") document.body.dataset.tab = name; // lets CSS widen API Trace
 }
 
 function writeHash() {
@@ -150,6 +151,7 @@ function renderSourceRows() {
 const TERM_LISTS = {
   terms: { ul: "term-rows", first: "e.g. Session ID", other: "Another term", name: "Search term" },
   uriTerms: { ul: "uri-term-rows", first: "e.g. /api/", other: "Another term", name: "URI search term" },
+  perfTerms: { ul: "perf-term-rows", first: "e.g. diffTime in ms::", other: "Another term", name: "Performance search term" },
 };
 
 function renderTermList(key) {
@@ -201,19 +203,49 @@ function renderSplunkFields() {
   $("spl-earliest").value = splCfg.earliest || "";
   $("uri-enabled").checked = splCfg.uriEnabled !== false;
   $("uri-pipeline").value = splCfg.uriPipeline || "";
+  $("perf-enabled").checked = splCfg.perfEnabled !== false;
+  $("perf-pipeline").value = splCfg.perfPipeline || "";
   renderSourceRows();
   renderTermList("terms");
   renderTermList("uriTerms");
+  renderTermList("perfTerms");
   renderQuery();
 }
+
+// Hide/Show for the URI list and performance boxes (remembered; the checkbox still turns the search off).
+const BOX_OPEN_KEY = "oaozline.boxOpen";
+let boxOpen = { uri: true, perf: true, query: true };
+try { Object.assign(boxOpen, JSON.parse(localStorage.getItem(BOX_OPEN_KEY) || "{}")); } catch (e) { /* bad JSON or storage blocked */ }
+
+function showBox(k, enabled) {
+  const open = boxOpen[k] !== false;
+  $(k + "-fields").hidden = !enabled || !open;
+  const btn = $(k + "-toggle");
+  btn.hidden = !enabled;
+  btn.setAttribute("aria-expanded", String(open));
+  btn.querySelector("span").textContent = open ? "Hide" : "Show";
+}
+
+["uri", "perf", "query"].forEach((k) => {
+  $(k + "-toggle").addEventListener("click", () => {
+    boxOpen[k] = boxOpen[k] === false;
+    try { localStorage.setItem(BOX_OPEN_KEY, JSON.stringify(boxOpen)); } catch (e) { /* storage blocked */ }
+    renderQuery();
+  });
+});
 
 function renderQuery() {
   const q = S.buildQuery(splCfg);
   $("spl-query").textContent = q || "(select at least one country in Splunk Setup)";
   const uriOn = splCfg.uriEnabled !== false;
-  $("uri-fields").hidden = !uriOn;
+  showBox("uri", uriOn);
   $("uri-query-box").hidden = !uriOn;
   $("uri-query").textContent = S.buildUriQuery(splCfg) || "(select at least one country in Splunk Setup)";
+  const perfOn = splCfg.perfEnabled !== false;
+  showBox("perf", perfOn);
+  showBox("query", true);
+  $("perf-query-box").hidden = !perfOn;
+  $("perf-query").textContent = S.buildPerfQuery(splCfg) || "(select at least one country in Splunk Setup)";
   updateSelectionUI();
 }
 
@@ -240,6 +272,9 @@ $("term-add").addEventListener("click", () => addTerm("terms"));
 $("uri-term-add").addEventListener("click", () => addTerm("uriTerms"));
 $("uri-enabled").addEventListener("change", (e) => { splCfg.uriEnabled = e.target.checked; onSplunkChange(); });
 $("uri-pipeline").addEventListener("input", (e) => { splCfg.uriPipeline = e.target.value; onSplunkChange(); });
+$("perf-term-add").addEventListener("click", () => addTerm("perfTerms"));
+$("perf-enabled").addEventListener("change", (e) => { splCfg.perfEnabled = e.target.checked; onSplunkChange(); });
+$("perf-pipeline").addEventListener("input", (e) => { splCfg.perfPipeline = e.target.value; onSplunkChange(); });
 $("src-add").addEventListener("click", () => {
   splCfg.sources.push({ enabled: true, country: "", source: "" });
   renderSourceRows();
@@ -275,6 +310,7 @@ async function copyQuery(btn, pre, q) {
 }
 $("spl-copy").addEventListener("click", () => copyQuery($("spl-copy"), $("spl-query"), S.buildQuery(splCfg)));
 $("uri-copy").addEventListener("click", () => copyQuery($("uri-copy"), $("uri-query"), S.buildUriQuery(splCfg)));
+$("perf-copy").addEventListener("click", () => copyQuery($("perf-copy"), $("perf-query"), S.buildPerfQuery(splCfg)));
 
 renderSplunkFields();
 
@@ -365,10 +401,12 @@ async function runInSplunk() {
   const password = $("conn-pass").value;
 
   const uriQuery = splCfg.uriEnabled !== false ? S.buildUriQuery(splCfg) : "";
+  const perfQuery = splCfg.perfEnabled !== false ? S.buildPerfQuery(splCfg) : "";
 
   const btn = $("spl-run");
   btn.disabled = true;
-  showRunMessage(uriQuery ? "Running both searches in Splunk…" : "Running in Splunk…");
+  const nSearches = 1 + (uriQuery ? 1 : 0) + (perfQuery ? 1 : 0);
+  showRunMessage(nSearches > 1 ? "Running " + nSearches + " searches in Splunk…" : "Running in Splunk…");
   const started = performance.now();
 
   async function search(q) {
@@ -392,24 +430,31 @@ async function runInSplunk() {
   }
 
   try {
-    const [main, uris] = await Promise.allSettled([search(query), uriQuery ? search(uriQuery) : Promise.resolve(null)]);
+    const [main, uris, perf] = await Promise.allSettled([
+      search(query),
+      uriQuery ? search(uriQuery) : Promise.resolve(null),
+      perfQuery ? search(perfQuery) : Promise.resolve(null),
+    ]);
     if (main.status === "rejected") throw main.reason;
     const j = main.value;
     const secs = ((performance.now() - started) / 1000).toFixed(1);
     lastUri = !uriQuery ? null
       : uris.status === "fulfilled" ? { data: uris.value } : { error: uris.reason.message };
+    lastPerf = !perfQuery ? null
+      : perf.status === "fulfilled" ? { data: perf.value } : { error: perf.reason.message };
     renderResults(j, secs);
 
     let msg = "Done: " + j.count + " event" + (j.count === 1 ? "" : "s");
     if (lastUri && lastUri.data) msg += ", " + lastUri.data.count + " URI" + (lastUri.data.count === 1 ? "" : "s");
+    if (lastPerf && lastPerf.data) msg += ", " + lastPerf.data.count + " timing" + (lastPerf.data.count === 1 ? "" : "s");
     msg += " in " + secs + " s.";
-    const said = [].concat(j.messages || [], (lastUri && lastUri.data && lastUri.data.messages) || []);
+    const said = [].concat(j.messages || [], (lastUri && lastUri.data && lastUri.data.messages) || [],
+      (lastPerf && lastPerf.data && lastPerf.data.messages) || []);
     if (said.length) msg += " Splunk says: " + said.join("; ");
-    if (lastUri && lastUri.error) {
-      showRunMessage(msg + " The URI list search failed: " + lastUri.error, "bad");
-    } else {
-      showRunMessage(msg, "ok");
-    }
+    const failed = [];
+    if (lastUri && lastUri.error) failed.push(" The URI list search failed: " + lastUri.error);
+    if (lastPerf && lastPerf.error) failed.push(" The performance search failed: " + lastPerf.error);
+    showRunMessage(msg + failed.join(""), failed.length ? "bad" : "ok");
   } catch (e) {
     showRunMessage(e.message, "bad");
   } finally {
@@ -434,6 +479,7 @@ function pickColumns(fields) {
 
 let lastResults = null; // kept so the table can be re-masked when rules change
 let lastUri = null;     // URI list search: { data } or { error }, or null when not run
+let lastPerf = null;    // performance search: { data } or { error }, or null when not run
 
 // The URI column of the URI list results: "URI" if present, else the first non-internal field.
 function uriItems(data) {
@@ -454,6 +500,57 @@ function openCall(i) {
   d.scrollIntoView({ behavior: "smooth", block: "start" });
   d.classList.add("flash");
   setTimeout(() => d.classList.remove("flash"), 1500);
+}
+
+function fmtEpoch(n) {
+  const ms = T.epochMs(n);
+  if (ms == null) return n == null ? "" : String(n);
+  const d = new Date(ms);
+  const p = (x, w) => String(x).padStart(w || 2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " +
+    p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()) + "." + p(d.getMilliseconds(), 3);
+}
+const fmtMs = (n) => (n == null ? "" : (Math.round(n * 10) / 10).toLocaleString());
+
+function renderPerf(show) {
+  const box = $("perf-box");
+  const body = $("perf-body");
+  body.textContent = "";
+  if (!lastPerf) { box.hidden = true; return; }
+  box.hidden = false;
+  const note = (text, cls) => {
+    const tr = el("tr");
+    const td = el("td", cls || null, text);
+    td.colSpan = 6;
+    tr.appendChild(td);
+    body.appendChild(tr);
+  };
+  if (lastPerf.error) {
+    $("perf-info").textContent = "";
+    return note("The performance search failed: " + lastPerf.error, "uri-missing");
+  }
+  const rows = T.perfRows(lastPerf.data.results, lastPerf.data.fields);
+  const st = T.perfStats(rows);
+  $("perf-info").textContent = !rows.length ? "" : st.count + " timing" + (st.count === 1 ? "" : "s") +
+    (st.timed ? " · total " + fmtMs(st.total) + " ms · avg " + fmtMs(st.avg) + " ms · max " + fmtMs(st.max) +
+      " ms (" + (show(rows[st.slowest].endpoint) || "no endpoint") + ")" : "");
+  if (!rows.length) return note("No timings found. Check the performance search terms and the pipeline.");
+  rows.forEach((r, i) => {
+    const tr = el("tr", i === st.slowest ? "perf-slowest" : null);
+    tr.appendChild(el("td", null, String(i + 1)));
+    tr.appendChild(el("td", "perf-ep", show(r.endpoint)));
+    tr.appendChild(el("td", "time", fmtEpoch(r.start)));
+    tr.appendChild(el("td", "time", fmtEpoch(r.end)));
+    tr.appendChild(el("td", "num", fmtMs(r.diff)));
+    const bar = el("td", "bar-col");
+    if (r.diff != null && st.max > 0) {
+      const b = el("span", "perf-bar");
+      b.style.width = Math.max(2, (r.diff / st.max) * 100) + "%";
+      bar.appendChild(b);
+    }
+    tr.appendChild(bar);
+    body.appendChild(tr);
+  });
 }
 
 function renderUriList(calls, show) {
@@ -567,11 +664,22 @@ function apiSide(title, part, show) {
   box.appendChild(el("h3", null, title));
   box.appendChild(el("div", "lbl", "Headers"));
   box.appendChild(el("pre", null, show(part.headers) || "—"));
-  box.appendChild(el("div", "lbl", maskRules.some((r) => r.enabled !== false && String(r.pattern || "").trim())
-    ? "Body · masked" : "Body"));
   // Bodies are always masked with the Data Masking rules, whatever the Results checkbox says.
   const f = T.formatBody(part.body, maskAlways);
-  box.appendChild(el("pre", null, f.text || "—"));
+  const head = el("div", "lbl body-head");
+  head.appendChild(el("span", null, maskRules.some((r) => r.enabled !== false && String(r.pattern || "").trim())
+    ? "Body · masked" : "Body"));
+  const pre = el("pre", null, f.text || "—");
+  if (f.text) {
+    const copy = el("button", "ghost small", "Copy");
+    copy.type = "button";
+    copy.title = "Copy the body as shown (masked)";
+    copy.setAttribute("aria-label", "Copy " + title.split(" ")[0].toLowerCase() + " body");
+    copy.addEventListener("click", () => copyQuery(copy, pre, f.text)); // copies the masked text shown
+    head.appendChild(copy);
+  }
+  box.appendChild(head);
+  box.appendChild(pre);
   if (f.note) box.appendChild(el("p", "note", f.note));
   return box;
 }
@@ -590,6 +698,7 @@ function renderAnalysis(data, show) {
   $("api-info").textContent = r.calls.length
     ? r.calls.length + " call" + (r.calls.length === 1 ? "" : "s") + " · " + ok + " OK · " + (r.calls.length - ok) + " other"
     : "";
+  renderPerf(show);
   renderUriList(r.calls, show);
 
   r.calls.forEach((c, i) => {
@@ -712,7 +821,25 @@ function renderMaskRows() {
     pattern.addEventListener("input", () => { rule.pattern = pattern.value; onMaskChange(); });
 
     const mode = makeSelect(M.MODES, rule.mode, "Masking mode, rule " + (i + 1));
-    mode.addEventListener("change", () => { rule.mode = mode.value; onMaskChange(); });
+    // "Replace with text": the text to put in place of the value.
+    const repl = document.createElement("input");
+    repl.type = "text";
+    repl.className = "repl-input";
+    repl.value = rule.replacement || "";
+    repl.placeholder = "[MASKED]";
+    repl.spellcheck = false;
+    repl.setAttribute("aria-label", "Replacement text, rule " + (i + 1));
+    repl.hidden = rule.mode !== "replace";
+    repl.addEventListener("input", () => { rule.replacement = repl.value; onMaskChange(); });
+    mode.addEventListener("change", () => {
+      rule.mode = mode.value;
+      repl.hidden = rule.mode !== "replace";
+      if (!repl.hidden) repl.focus();
+      onMaskChange();
+    });
+    const modeCell = document.createElement("div");
+    modeCell.className = "mode-cell";
+    modeCell.append(mode, repl);
 
     const del = document.createElement("button");
     del.type = "button";
@@ -726,7 +853,7 @@ function renderMaskRows() {
       onMaskChange();
     });
 
-    for (const el of [on, type, pattern, mode, del]) {
+    for (const el of [on, type, pattern, modeCell, del]) {
       const td = document.createElement("td");
       td.appendChild(el);
       tr.appendChild(td);
@@ -752,7 +879,7 @@ function renderModeRows() {
     const name = document.createElement("td");
     name.textContent = m.label;
     const ex = document.createElement("td");
-    const out = M.maskValue(m.example, m.id, SALT);
+    const out = m.id === "replace" ? "your text" : M.maskValue(m.example, m.id, SALT);
     ex.append(m.example);
     const arrow = document.createElement("span");
     arrow.className = "arrow";

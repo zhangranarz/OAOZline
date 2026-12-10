@@ -68,8 +68,22 @@
             <button id="term-add" class="ghost" type="button">+ Add term</button>
           </div>
 
+          <div class="run-row">
+            <button id="spl-run" class="primary" type="button">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span>Run in Splunk</span>
+            </button>
+          </div>
+          <p id="run-msg" class="run-msg" role="status" hidden></p>
+
           <div class="uri-box spaced">
-            <label class="radio"><input type="checkbox" id="uri-enabled"> <strong>Also get the URI list</strong> <span class="hint">(second search, matched to API Analysis)</span></label>
+            <div class="box-head">
+              <label class="radio"><input type="checkbox" id="uri-enabled"> <strong>Also get the URI list</strong> <span class="hint">(second search, matched to API Analysis)</span></label>
+              <button id="uri-toggle" class="ghost toggle small" type="button" aria-expanded="true" aria-controls="uri-fields">
+                <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                <span>Hide</span>
+              </button>
+            </div>
             <div id="uri-fields" class="uri-fields">
               <label id="uri-terms-label">URI search terms <span class="hint">(added after the extra terms, in "quotes")</span></label>
               <ul id="uri-term-rows" class="term-list" aria-labelledby="uri-terms-label"></ul>
@@ -79,24 +93,52 @@
             </div>
           </div>
 
-          <div class="run-row">
-            <button id="spl-run" class="primary" type="button">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-              <span>Run in Splunk</span>
-            </button>
-          </div>
-          <p id="run-msg" class="run-msg" role="status" hidden></p>
-          <div class="card-head spaced">
-            <label for="spl-query">Generated query <span class="hint">(log extract)</span></label>
-            <button id="spl-copy" class="ghost" type="button">Copy</button>
-          </div>
-          <pre id="spl-query" class="query" tabindex="0"></pre>
-          <div id="uri-query-box">
-            <div class="card-head spaced">
-              <label for="uri-query">URI list query</label>
-              <button id="uri-copy" class="ghost" type="button">Copy</button>
+          <div class="uri-box spaced">
+            <div class="box-head">
+              <label class="radio"><input type="checkbox" id="perf-enabled"> <strong>Also get the overall performance</strong> <span class="hint">(timing search, shown above the URI List)</span></label>
+              <button id="perf-toggle" class="ghost toggle small" type="button" aria-expanded="true" aria-controls="perf-fields">
+                <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                <span>Hide</span>
+              </button>
             </div>
-            <pre id="uri-query" class="query" tabindex="0"></pre>
+            <div id="perf-fields" class="uri-fields">
+              <label id="perf-terms-label">Performance search terms <span class="hint">(added after the extra terms, in "quotes")</span></label>
+              <ul id="perf-term-rows" class="term-list" aria-labelledby="perf-terms-label"></ul>
+              <button id="perf-term-add" class="ghost" type="button">+ Add term</button>
+              <label for="perf-pipeline" class="spaced">Pipeline <span class="hint">(appended as typed)</span></label>
+              <input id="perf-pipeline" type="text" spellcheck="false">
+            </div>
+          </div>
+
+          <div class="uri-box spaced">
+            <div class="box-head">
+              <strong>Query</strong>
+              <button id="query-toggle" class="ghost toggle small" type="button" aria-expanded="true" aria-controls="query-fields">
+                <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                <span>Hide</span>
+              </button>
+            </div>
+            <div id="query-fields" class="uri-fields">
+              <div class="card-head spaced">
+                <label for="spl-query">Generated query <span class="hint">(log extract)</span></label>
+                <button id="spl-copy" class="ghost" type="button">Copy</button>
+              </div>
+              <pre id="spl-query" class="query" tabindex="0"></pre>
+              <div id="uri-query-box">
+                <div class="card-head spaced">
+                  <label for="uri-query">URI list query</label>
+                  <button id="uri-copy" class="ghost" type="button">Copy</button>
+                </div>
+                <pre id="uri-query" class="query" tabindex="0"></pre>
+              </div>
+              <div id="perf-query-box">
+                <div class="card-head spaced">
+                  <label for="perf-query">Performance query</label>
+                  <button id="perf-copy" class="ghost" type="button">Copy</button>
+                </div>
+                <pre id="perf-query" class="query" tabindex="0"></pre>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -176,6 +218,18 @@
               <span id="api-info" class="hint"></span>
               <button id="api-expand" class="ghost" type="button" hidden>Expand all</button>
               <button id="api-collapse" class="ghost" type="button" hidden>Collapse all</button>
+            </div>
+          </div>
+          <div id="perf-box" class="uri-list-box" hidden>
+            <div class="card-head">
+              <h3>Performance</h3>
+              <span id="perf-info" class="hint"></span>
+            </div>
+            <div class="table-wrap uri-list-wrap">
+              <table class="results-table perf-table">
+                <thead><tr><th>#</th><th>Endpoint</th><th>Start</th><th>End</th><th class="num">Duration (ms)</th><th class="bar-col"><span class="sr-only">Relative duration</span></th></tr></thead>
+                <tbody id="perf-body"></tbody>
+              </table>
             </div>
           </div>
           <div id="uri-list-box" class="uri-list-box" hidden>

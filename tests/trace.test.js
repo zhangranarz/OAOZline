@@ -220,4 +220,22 @@ assert.strictEqual(T.statusClass("200 OK"), "2xx");
 assert.strictEqual(T.statusClass("503"), "5xx");
 assert.strictEqual(T.statusClass(""), "");
 
+// Overall performance rows and stats.
+const pr = T.perfRows([
+  { Endpoint: "/api/b", startTime: "1773108000500", endTime: "1773108000900", diffTime: "400" },
+  { Endpoint: "/api/a", startTime: "1773108000100", endTime: "1773108000250", diffTime: "" },
+  { Endpoint: "/api/c", startTime: "", endTime: "", diffTime: "x" },
+], ["Endpoint", "startTime", "endTime", "diffTime"]);
+assert.deepStrictEqual(pr.map((r) => r.endpoint), ["/api/a", "/api/b", "/api/c"]);
+assert.strictEqual(pr[0].diff, 150); // end - start fallback
+assert.strictEqual(pr[2].diff, null);
+const ps = T.perfStats(pr);
+assert.deepStrictEqual([ps.count, ps.timed, ps.total, ps.avg, ps.min, ps.max, ps.slowest], [3, 2, 550, 275, 150, 400, 1]);
+assert.strictEqual(T.perfStats([]).avg, null);
+// Positional fallback when names differ.
+assert.strictEqual(T.perfRows([{ ep: "/x", s: "1", e: "4" }], ["_time", "ep", "s", "e"])[0].diff, 3);
+assert.strictEqual(T.epochMs(1773108000100), 1773108000100);
+assert.strictEqual(T.epochMs(1773108000), 1773108000000);
+assert.strictEqual(T.epochMs(42), null);
+
 console.log("trace.test.js: all passed");
