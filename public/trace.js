@@ -162,13 +162,43 @@
     return f;
   }
 
+  /*
+   * Match URI list rows to extracted calls.
+   * items: [{ time (ms, may be NaN), uri }]; calls: from parseEvents.
+   * Each call is used once; a row takes the unused call with the same URI whose
+   * start time is closest (or the first unused one when times are unknown).
+   * Returns rows oldest first: [{ time, uri, call }] where call is a calls index or -1.
+   */
+  function mapUris(items, calls) {
+    const norm = (u) => String(u || "").trim();
+    const rows = (items || []).map((it, i) => ({ time: it.time, uri: norm(it.uri), i }))
+      .filter((r) => r.uri)
+      .sort((a, b) => {
+        const ta = isNaN(a.time) ? 0 : a.time;
+        const tb = isNaN(b.time) ? 0 : b.time;
+        return ta !== tb ? ta - tb : b.i - a.i; // Splunk lists newest first
+      });
+    const used = new Set();
+    return rows.map((r) => {
+      let best = -1;
+      let bestGap = Infinity;
+      (calls || []).forEach((c, ci) => {
+        if (used.has(ci) || norm(c.uri) !== r.uri) return;
+        const gap = isNaN(r.time) || isNaN(c.startTime) ? ci : Math.abs(c.startTime - r.time);
+        if (gap < bestGap) { bestGap = gap; best = ci; }
+      });
+      if (best !== -1) used.add(best);
+      return { time: r.time, uri: r.uri, call: best };
+    });
+  }
+
   // "200 OK" -> "2xx" etc., for colouring and counts.
   function statusClass(status) {
     const m = /^\s*(\d)\d\d\b/.exec(String(status || ""));
     return m ? m[1] + "xx" : "";
   }
 
-  const api = { parseLine, parseEvents, formatBody, statusClass };
+  const api = { parseLine, parseEvents, formatBody, mapUris, statusClass };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OAOZTrace = api;
 })(typeof window !== "undefined" ? window : this);

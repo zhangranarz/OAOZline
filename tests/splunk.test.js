@@ -31,6 +31,27 @@ assert.strictEqual(S.buildQuery({ sources: [], earliest: "" }), "");
 assert.notStrictEqual(d.sources, S.DEFAULT_CONFIG.sources);
 assert.strictEqual(S.DEFAULT_CONFIG.sources.length, 2);
 
+// URI list query: default terms + corrected rex pipeline.
+const u = S.clone(S.DEFAULT_CONFIG);
+u.terms = ["AAAAAAAAA"];
+assert.strictEqual(S.buildQuery(u), 'source="/var/sg/log/pods/spl-banking-*log" earliest=-24h "AAAAAAAAA"');
+assert.strictEqual(S.buildUriQuery(u),
+  'source="/var/sg/log/pods/spl-banking-*log" earliest=-24h "AAAAAAAAA" "/api/" "URI" ' +
+  '| rex field=_raw "(?i)\\bURI\\s*:\\s*(?<URI>https?://[^\\s\\]\\}\\"]+)" | table _time URI');
+// The default rex really extracts the URI from a RequestLogging line.
+const rexBody = /rex field=_raw "(.*)" \| table/.exec(S.DEFAULT_CONFIG.uriPipeline)[1]
+  .replace(/\\"/g, '"').replace("(?i)", "").replace("(?<URI>", "(?<URI>");
+const re = new RegExp(rexBody, "i");
+const line = "10/03/26.302 [Default] info [DemoApp] [t] [s] c.e.RequestLogging - URI : https://api.example.test/create";
+assert.strictEqual(re.exec(line).groups.URI, "https://api.example.test/create");
+assert.strictEqual(re.exec('Headers : [x]body:{"u":"URI : https://h.test/a"}').groups.URI, "https://h.test/a");
+// Pipeline without a leading "|" gets one; blank pipeline adds nothing; no source -> empty.
+assert.strictEqual(S.buildUriQuery(Object.assign({}, u, { uriPipeline: "table _time" })).endsWith('"URI" | table _time'), true);
+assert.strictEqual(S.buildUriQuery(Object.assign({}, u, { uriPipeline: "  " })).endsWith('"URI"'), true);
+assert.strictEqual(S.buildUriQuery(Object.assign({}, u, { sources: [] })), "");
+// Old saved configs without uri fields still work.
+assert.strictEqual(S.buildUriQuery({ earliest: "", sources: [{ source: "/x" }], terms: ["S1"] }), 'source="/x" "S1"');
+
 // Splunk URL check.
 assert.ok(S.checkUrl("https://h:8089"));
 assert.strictEqual(S.checkUrl("h:8089"), null);

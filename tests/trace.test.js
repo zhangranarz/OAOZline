@@ -188,6 +188,33 @@ f = T.formatBody('plain pin text', mask); // no JSON key -> unchanged
 assert.strictEqual(f.text, "plain pin text");
 assert.deepStrictEqual(T.formatBody("", mask), { text: "", note: "" });
 
+// mapUris: URI list rows (newest first, as from "| table _time URI") matched to calls.
+{
+  const evs = multi.map((raw, i) => ({ _raw: raw, _time: new Date(base + i).toISOString() })).reverse();
+  const calls = T.parseEvents(evs).calls; // one, two, three
+  const at = (callIdx) => calls[callIdx].startTime;
+  const items = [
+    { time: at(2) + 1, uri: "https://api.example.test/three" },
+    { time: at(1) + 1, uri: "https://api.example.test/two" },
+    { time: at(0) + 1, uri: " https://api.example.test/one " },
+    { time: at(0) + 5, uri: "https://api.example.test/missing" },
+    { time: at(2), uri: "" },
+  ];
+  const m = T.mapUris(items, calls);
+  assert.deepStrictEqual(m.map((x) => x.uri.split("/").pop()), ["one", "missing", "two", "three"]);
+  assert.deepStrictEqual(m.map((x) => x.call), [0, -1, 1, 2]);
+  // Same URI twice: each row gets its own call, nearest in time; a third row has none left.
+  const twice = T.parseEvents([{ _raw: LOG.concat(LOG).join("\n") }]).calls;
+  twice[0].startTime = 1000; twice[1].startTime = 5000;
+  const uri = twice[0].uri;
+  const m2 = T.mapUris([{ time: 5100, uri }, { time: 900, uri }, { time: 9000, uri }], twice);
+  assert.deepStrictEqual(m2.map((x) => [x.time, x.call]), [[900, 0], [5100, 1], [9000, -1]]);
+  // Unknown times: rows take calls in order.
+  const m3 = T.mapUris([{ time: NaN, uri }, { time: NaN, uri }], twice.map((c) => Object.assign({}, c, { startTime: NaN })));
+  assert.deepStrictEqual(m3.map((x) => x.call).sort(), [0, 1]);
+  assert.deepStrictEqual(T.mapUris([], calls), []);
+}
+
 // statusClass
 assert.strictEqual(T.statusClass("200 OK"), "2xx");
 assert.strictEqual(T.statusClass("503"), "5xx");

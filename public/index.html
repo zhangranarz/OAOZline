@@ -29,49 +29,17 @@
 
   <main>
     <section class="panel" role="tabpanel" id="panel-trace" aria-labelledby="tab-trace" hidden>
-      <div class="card">
-        <h2>Splunk Search</h2>
-        <div>
-          <label id="terms-label">Extra search terms <span class="hint">(optional; each is added in "quotes", all must match)</span></label>
-          <ul id="term-rows" class="term-list" aria-labelledby="terms-label"></ul>
-          <button id="term-add" class="ghost" type="button">+ Add term</button>
-        </div>
-
-        <div class="card-head spaced">
-          <label for="spl-query">Generated query</label>
-          <div class="row-actions">
-            <button id="spl-copy" class="ghost" type="button">Copy</button>
-            <button id="spl-run" class="primary" type="button">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-              <span>Run in Splunk</span>
-            </button>
-          </div>
-        </div>
-        <pre id="spl-query" class="query" tabindex="0"></pre>
-        <p id="run-msg" class="run-msg" role="status" hidden></p>
-      </div>
-
-      <div class="card" id="results-card" hidden>
-        <div class="card-head">
-          <h2>Results</h2>
-          <div class="row-actions">
-            <label class="radio hint"><input type="checkbox" id="results-mask" checked> Mask with Data Masking rules</label>
-            <span id="results-info" class="hint"></span>
-            <button id="results-toggle" class="ghost toggle" type="button" aria-expanded="true" aria-controls="results-wrap">
-              <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-              <span>Hide</span>
-            </button>
-          </div>
-        </div>
-        <div class="table-wrap" id="results-wrap">
-          <table class="results-table">
-            <thead id="results-head"></thead>
-            <tbody id="results-body"></tbody>
-          </table>
-        </div>
-      </div>
-
       <nav class="subtabs" role="tablist" aria-label="API Trace" data-group="trace">
+        <button class="tab sub" role="tab" id="tab-search" data-tab="search" aria-controls="panel-search">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <line x1="4" y1="6" x2="20" y2="6"/>
+            <line x1="4" y1="11" x2="12" y2="11"/>
+            <line x1="4" y1="16" x2="10" y2="16"/>
+            <circle cx="17" cy="15" r="3"/>
+            <line x1="19.2" y1="17.2" x2="21.5" y2="19.5"/>
+          </svg>
+          <span>Splunk Search</span>
+        </button>
         <button class="tab sub" role="tab" id="tab-masking" data-tab="masking" aria-controls="panel-masking">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/>
@@ -91,7 +59,69 @@
         </button>
       </nav>
 
-      <section class="panel" role="tabpanel" id="panel-masking" aria-labelledby="tab-masking">
+      <section class="panel" role="tabpanel" id="panel-search" aria-labelledby="tab-search">
+        <div class="card">
+          <h2>Splunk Search</h2>
+          <div>
+            <label id="terms-label">Extra search terms <span class="hint">(optional; each is added in "quotes", all must match)</span></label>
+            <ul id="term-rows" class="term-list" aria-labelledby="terms-label"></ul>
+            <button id="term-add" class="ghost" type="button">+ Add term</button>
+          </div>
+
+          <div class="uri-box spaced">
+            <label class="radio"><input type="checkbox" id="uri-enabled"> <strong>Also get the URI list</strong> <span class="hint">(second search, matched to API Analysis)</span></label>
+            <div id="uri-fields" class="uri-fields">
+              <label id="uri-terms-label">URI search terms <span class="hint">(added after the extra terms, in "quotes")</span></label>
+              <ul id="uri-term-rows" class="term-list" aria-labelledby="uri-terms-label"></ul>
+              <button id="uri-term-add" class="ghost" type="button">+ Add term</button>
+              <label for="uri-pipeline" class="spaced">Pipeline <span class="hint">(appended as typed)</span></label>
+              <input id="uri-pipeline" type="text" spellcheck="false">
+            </div>
+          </div>
+
+          <div class="run-row">
+            <button id="spl-run" class="primary" type="button">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span>Run in Splunk</span>
+            </button>
+          </div>
+          <p id="run-msg" class="run-msg" role="status" hidden></p>
+          <div class="card-head spaced">
+            <label for="spl-query">Generated query <span class="hint">(log extract)</span></label>
+            <button id="spl-copy" class="ghost" type="button">Copy</button>
+          </div>
+          <pre id="spl-query" class="query" tabindex="0"></pre>
+          <div id="uri-query-box">
+            <div class="card-head spaced">
+              <label for="uri-query">URI list query</label>
+              <button id="uri-copy" class="ghost" type="button">Copy</button>
+            </div>
+            <pre id="uri-query" class="query" tabindex="0"></pre>
+          </div>
+        </div>
+
+        <div class="card" id="results-card" hidden>
+          <div class="card-head">
+            <h2>Results</h2>
+            <div class="row-actions">
+              <label class="radio hint"><input type="checkbox" id="results-mask" checked> Mask with Data Masking rules</label>
+              <span id="results-info" class="hint"></span>
+              <button id="results-toggle" class="ghost toggle" type="button" aria-expanded="true" aria-controls="results-wrap">
+                <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                <span>Hide</span>
+              </button>
+            </div>
+          </div>
+          <div class="table-wrap" id="results-wrap">
+            <table class="results-table">
+              <thead id="results-head"></thead>
+              <tbody id="results-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" role="tabpanel" id="panel-masking" aria-labelledby="tab-masking" hidden>
         <div class="card">
           <div class="card-head">
             <h2>Masking Rules</h2>
@@ -146,6 +176,18 @@
               <span id="api-info" class="hint"></span>
               <button id="api-expand" class="ghost" type="button" hidden>Expand all</button>
               <button id="api-collapse" class="ghost" type="button" hidden>Collapse all</button>
+            </div>
+          </div>
+          <div id="uri-list-box" class="uri-list-box" hidden>
+            <div class="card-head">
+              <h3>URI List</h3>
+              <span id="uri-list-info" class="hint"></span>
+            </div>
+            <div class="table-wrap uri-list-wrap">
+              <table class="results-table">
+                <thead><tr><th>#</th><th>Time</th><th>URI</th><th>API call</th></tr></thead>
+                <tbody id="uri-list-body"></tbody>
+              </table>
             </div>
           </div>
           <p id="api-empty" class="hint api-empty">Run in Splunk to see the API calls from the log.</p>

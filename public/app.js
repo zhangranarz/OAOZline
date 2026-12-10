@@ -146,32 +146,40 @@ function renderSourceRows() {
   });
 }
 
-function renderTermRows() {
-  const ul = $("term-rows");
+// Editable list of quoted search terms, stored in splCfg[key].
+const TERM_LISTS = {
+  terms: { ul: "term-rows", first: "e.g. Session ID", other: "Another term", name: "Search term" },
+  uriTerms: { ul: "uri-term-rows", first: "e.g. /api/", other: "Another term", name: "URI search term" },
+};
+
+function renderTermList(key) {
+  const conf = TERM_LISTS[key];
+  if (!Array.isArray(splCfg[key])) splCfg[key] = [""];
+  if (!splCfg[key].length) splCfg[key].push(""); // always keep one box
+  const ul = $(conf.ul);
   ul.textContent = "";
-  splCfg.terms.forEach((term, i) => {
+  splCfg[key].forEach((term, i) => {
     const li = document.createElement("li");
 
     const input = document.createElement("input");
     input.type = "text";
     input.value = term;
-    input.placeholder = i === 0 ? "e.g. ERROR or a reference number" : "Another term";
-    input.setAttribute("aria-label", "Search term " + (i + 1));
-    input.addEventListener("input", () => { splCfg.terms[i] = input.value; onSplunkChange(); });
+    input.placeholder = i === 0 ? conf.first : conf.other;
+    input.setAttribute("aria-label", conf.name + " " + (i + 1));
+    input.addEventListener("input", () => { splCfg[key][i] = input.value; onSplunkChange(); });
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); addTerm(); }
+      if (e.key === "Enter") { e.preventDefault(); addTerm(key); }
     });
 
     const del = document.createElement("button");
     del.type = "button";
     del.className = "icon-btn";
     del.title = "Remove term";
-    del.setAttribute("aria-label", "Remove search term " + (i + 1));
+    del.setAttribute("aria-label", "Remove " + conf.name.toLowerCase() + " " + (i + 1));
     del.innerHTML = TRASH_SVG;
     del.addEventListener("click", () => {
-      splCfg.terms.splice(i, 1);
-      if (!splCfg.terms.length) splCfg.terms.push(""); // always keep one box
-      renderTermRows();
+      splCfg[key].splice(i, 1);
+      renderTermList(key);
       onSplunkChange();
     });
 
@@ -180,25 +188,32 @@ function renderTermRows() {
   });
 }
 
-function addTerm() {
-  splCfg.terms.push("");
-  renderTermRows();
+function addTerm(key) {
+  splCfg[key].push("");
+  renderTermList(key);
   onSplunkChange();
-  const inputs = $("term-rows").querySelectorAll("input");
+  const inputs = $(TERM_LISTS[key].ul).querySelectorAll("input");
   inputs[inputs.length - 1].focus();
 }
 
 function renderSplunkFields() {
   $("spl-index").value = splCfg.index || "";
   $("spl-earliest").value = splCfg.earliest || "";
+  $("uri-enabled").checked = splCfg.uriEnabled !== false;
+  $("uri-pipeline").value = splCfg.uriPipeline || "";
   renderSourceRows();
-  renderTermRows();
+  renderTermList("terms");
+  renderTermList("uriTerms");
   renderQuery();
 }
 
 function renderQuery() {
   const q = S.buildQuery(splCfg);
   $("spl-query").textContent = q || "(select at least one country in Splunk Setup)";
+  const uriOn = splCfg.uriEnabled !== false;
+  $("uri-fields").hidden = !uriOn;
+  $("uri-query-box").hidden = !uriOn;
+  $("uri-query").textContent = S.buildUriQuery(splCfg) || "(select at least one country in Splunk Setup)";
   updateSelectionUI();
 }
 
@@ -221,7 +236,10 @@ function onSplunkChange() {
 
 $("spl-index").addEventListener("input", (e) => { splCfg.index = e.target.value; onSplunkChange(); });
 $("spl-earliest").addEventListener("change", (e) => { splCfg.earliest = e.target.value; onSplunkChange(); });
-$("term-add").addEventListener("click", addTerm);
+$("term-add").addEventListener("click", () => addTerm("terms"));
+$("uri-term-add").addEventListener("click", () => addTerm("uriTerms"));
+$("uri-enabled").addEventListener("change", (e) => { splCfg.uriEnabled = e.target.checked; onSplunkChange(); });
+$("uri-pipeline").addEventListener("input", (e) => { splCfg.uriPipeline = e.target.value; onSplunkChange(); });
 $("src-add").addEventListener("click", () => {
   splCfg.sources.push({ enabled: true, country: "", source: "" });
   renderSourceRows();
@@ -237,26 +255,26 @@ $("src-all").addEventListener("change", (e) => {
 
 $("src-reset").addEventListener("click", () => {
   if (!confirm("Replace your table with the default SG/MY list?")) return;
-  splCfg = S.clone(S.DEFAULT_CONFIG);
+  splCfg.sources = S.clone(S.DEFAULT_CONFIG.sources); // only the table; search terms are kept
   renderSplunkFields();
   saveSplunkConfig();
 });
-$("spl-copy").addEventListener("click", async () => {
-  const btn = $("spl-copy");
-  const q = S.buildQuery(splCfg);
+async function copyQuery(btn, pre, q) {
   if (!q) return;
   try {
     await navigator.clipboard.writeText(q);
     btn.textContent = "Copied";
   } catch (e) {
     const range = document.createRange();
-    range.selectNodeContents($("spl-query"));
+    range.selectNodeContents(pre);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
     btn.textContent = "Press Ctrl+C";
   }
   setTimeout(() => { btn.textContent = "Copy"; }, 1500);
-});
+}
+$("spl-copy").addEventListener("click", () => copyQuery($("spl-copy"), $("spl-query"), S.buildQuery(splCfg)));
+$("uri-copy").addEventListener("click", () => copyQuery($("uri-copy"), $("uri-query"), S.buildUriQuery(splCfg)));
 
 renderSplunkFields();
 
@@ -346,29 +364,54 @@ async function runInSplunk() {
   if (problem) return showRunMessage(problem, "bad");
   const password = $("conn-pass").value;
 
+  const uriQuery = splCfg.uriEnabled !== false ? S.buildUriQuery(splCfg) : "";
+
   const btn = $("spl-run");
   btn.disabled = true;
-  showRunMessage("Running in Splunk…");
+  showRunMessage(uriQuery ? "Running both searches in Splunk…" : "Running in Splunk…");
   const started = performance.now();
-  try {
-    const r = await fetch("/api/splunk/search", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        mode: conn.mode, url: conn.url, username: conn.username, password,
-        query, count: Number(conn.count), insecure: conn.acceptSelfSigned !== false,
-      }),
-    });
+
+  async function search(q) {
+    let r;
+    try {
+      r = await fetch("/api/splunk/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: conn.mode, url: conn.url, username: conn.username, password,
+          query: q, count: Number(conn.count), insecure: conn.acceptSelfSigned !== false,
+        }),
+      });
+    } catch (e) {
+      throw new Error("Cannot reach the OAOZline server. Is server.py still running?");
+    }
     let j;
     try { j = await r.json(); } catch (e) { j = { ok: false, error: "The OAOZline server sent an unreadable reply (HTTP " + r.status + ")." }; }
     if (!j.ok) throw new Error(j.error || "Search failed (HTTP " + r.status + ").");
+    return j;
+  }
+
+  try {
+    const [main, uris] = await Promise.allSettled([search(query), uriQuery ? search(uriQuery) : Promise.resolve(null)]);
+    if (main.status === "rejected") throw main.reason;
+    const j = main.value;
     const secs = ((performance.now() - started) / 1000).toFixed(1);
+    lastUri = !uriQuery ? null
+      : uris.status === "fulfilled" ? { data: uris.value } : { error: uris.reason.message };
     renderResults(j, secs);
-    const extra = j.messages && j.messages.length ? " Splunk says: " + j.messages.join("; ") : "";
-    showRunMessage("Done: " + j.count + " event" + (j.count === 1 ? "" : "s") + " in " + secs + " s." + extra, "ok");
+
+    let msg = "Done: " + j.count + " event" + (j.count === 1 ? "" : "s");
+    if (lastUri && lastUri.data) msg += ", " + lastUri.data.count + " URI" + (lastUri.data.count === 1 ? "" : "s");
+    msg += " in " + secs + " s.";
+    const said = [].concat(j.messages || [], (lastUri && lastUri.data && lastUri.data.messages) || []);
+    if (said.length) msg += " Splunk says: " + said.join("; ");
+    if (lastUri && lastUri.error) {
+      showRunMessage(msg + " The URI list search failed: " + lastUri.error, "bad");
+    } else {
+      showRunMessage(msg, "ok");
+    }
   } catch (e) {
-    const msg = e instanceof TypeError ? "Cannot reach the OAOZline server. Is server.py still running?" : e.message;
-    showRunMessage(msg, "bad");
+    showRunMessage(e.message, "bad");
   } finally {
     btn.disabled = false;
   }
@@ -390,6 +433,77 @@ function pickColumns(fields) {
 }
 
 let lastResults = null; // kept so the table can be re-masked when rules change
+let lastUri = null;     // URI list search: { data } or { error }, or null when not run
+
+// The URI column of the URI list results: "URI" if present, else the first non-internal field.
+function uriItems(data) {
+  const fields = data.fields || [];
+  const f = fields.includes("URI") ? "URI" : fields.find((x) => x[0] !== "_");
+  if (!f) return [];
+  return (data.results || []).map((row) => {
+    const v = Array.isArray(row[f]) ? row[f][0] : row[f];
+    const t = Array.isArray(row._time) ? row._time[0] : row._time;
+    return { uri: v, time: t ? Date.parse(t) : NaN, timeText: t || "" };
+  });
+}
+
+function openCall(i) {
+  const d = $("api-call-" + i);
+  if (!d) return;
+  d.open = true;
+  d.scrollIntoView({ behavior: "smooth", block: "start" });
+  d.classList.add("flash");
+  setTimeout(() => d.classList.remove("flash"), 1500);
+}
+
+function renderUriList(calls, show) {
+  const box = $("uri-list-box");
+  const body = $("uri-list-body");
+  body.textContent = "";
+  if (!lastUri) { box.hidden = true; return; }
+  box.hidden = false;
+  if (lastUri.error) {
+    $("uri-list-info").textContent = "";
+    const tr = el("tr");
+    const td = el("td", "uri-missing", "The URI list search failed: " + lastUri.error);
+    td.colSpan = 4;
+    tr.appendChild(td);
+    body.appendChild(tr);
+    return;
+  }
+  const items = uriItems(lastUri.data);
+  const mapped = T.mapUris(items, calls);
+  const timeText = new Map(items.map((it) => [it.time + "|" + String(it.uri || "").trim(), it.timeText]));
+  const found = mapped.filter((m) => m.call !== -1).length;
+  $("uri-list-info").textContent = mapped.length + " URI" + (mapped.length === 1 ? "" : "s") + " · " +
+    found + " matched · " + (mapped.length - found) + " not in the extract";
+  if (!mapped.length) {
+    const tr = el("tr");
+    const td = el("td", null, "No URIs found. Check the URI search terms and the pipeline.");
+    td.colSpan = 4;
+    tr.appendChild(td);
+    body.appendChild(tr);
+    return;
+  }
+  mapped.forEach((m, i) => {
+    const tr = el("tr");
+    tr.appendChild(el("td", null, String(i + 1)));
+    tr.appendChild(el("td", null, timeText.get(m.time + "|" + m.uri) || ""));
+    tr.appendChild(el("td", null, show(m.uri)));
+    const cell = el("td");
+    if (m.call === -1) {
+      cell.appendChild(el("span", "uri-missing", "not in the extract"));
+    } else {
+      const c = calls[m.call];
+      const a = el("button", "uri-link", "#" + (m.call + 1) + " " + (c.method || "") + " · " + (c.status || "no status"));
+      a.type = "button";
+      a.addEventListener("click", () => openCall(m.call));
+      cell.appendChild(a);
+    }
+    tr.appendChild(cell);
+    body.appendChild(tr);
+  });
+}
 
 function renderResults(data, secs) {
   lastResults = { data, secs };
@@ -476,9 +590,11 @@ function renderAnalysis(data, show) {
   $("api-info").textContent = r.calls.length
     ? r.calls.length + " call" + (r.calls.length === 1 ? "" : "s") + " · " + ok + " OK · " + (r.calls.length - ok) + " other"
     : "";
+  renderUriList(r.calls, show);
 
   r.calls.forEach((c, i) => {
     const d = el("details", "api-call");
+    d.id = "api-call-" + i;
     if (r.calls.length === 1) d.open = true;
     const s = el("summary");
     s.appendChild(el("span", "api-num", "#" + (i + 1)));

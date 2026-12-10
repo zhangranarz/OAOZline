@@ -8,7 +8,11 @@
     index: "",
     earliest: "-24h",
     latest: "now",
-    terms: [""], // extra search terms; each is quoted, all must match (AND)
+    terms: [""], // extra search terms (e.g. the Session ID); each is quoted, all must match (AND)
+    // URI list query: base query + terms + uriTerms + uriPipeline
+    uriEnabled: true,
+    uriTerms: ["/api/", "URI"],
+    uriPipeline: '| rex field=_raw "(?i)\\bURI\\s*:\\s*(?<URI>https?://[^\\s\\]\\}\\"]+)" | table _time URI',
     sources: [
       { enabled: true, country: "SG", source: "/var/sg/log/pods/spl-banking-*log" },
       { enabled: false, country: "MY", source: "/var/my/log/pods/spl-banking-*log" },
@@ -56,6 +60,21 @@
     return parts.join(" ");
   }
 
+  /*
+   * URI list query: the extract query plus the URI terms (quoted like the extra
+   * terms) and the pipeline appended as typed ("| " added if missing).
+   * Empty when no source is selected.
+   */
+  function buildUriQuery(config) {
+    const base = buildQuery(Object.assign({}, config, {
+      terms: [].concat(config.terms || [], config.uriTerms || []),
+    }));
+    if (!activeSources(config).length) return "";
+    let pipe = String(config.uriPipeline || "").trim();
+    if (pipe && pipe[0] !== "|") pipe = "| " + pipe;
+    return pipe ? base + " " + pipe : base;
+  }
+
   // Parse a Splunk URL; returns a URL object for http(s) with a host, else null.
   function checkUrl(value) {
     try {
@@ -70,7 +89,7 @@
     return JSON.parse(JSON.stringify(obj));
   }
 
-  const api = { DEFAULT_CONFIG, quote, activeSources, activeTerms, buildQuery, checkUrl, clone };
+  const api = { DEFAULT_CONFIG, quote, activeSources, activeTerms, buildQuery, buildUriQuery, checkUrl, clone };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OAOZSplunk = api;
 })(typeof window !== "undefined" ? window : this);

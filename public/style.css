@@ -73,7 +73,8 @@ label.radio { display: inline-flex; align-items: center; gap: 6px; margin: 0; co
 .check-cell { display: flex; align-items: flex-end; padding-bottom: 6px; }
 input[type="password"] { width: 100%; padding: 6px 8px; font: 14px/1.4 Consolas, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
 button.primary .icon { width: 14px; height: 14px; fill: currentColor; stroke: none; }
-#spl-run { display: inline-flex; align-items: center; gap: 6px; margin-top: 0; padding: 5px 14px; font-size: 13px; }
+.run-row { display: flex; justify-content: flex-end; margin-top: 16px; }
+#spl-run { display: inline-flex; align-items: center; gap: 8px; margin-top: 0; padding: 9px 22px; font-size: 14px; }
 .run-msg { margin: 10px 0 0; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border); font-size: 14px; }
 .run-msg.ok { border-color: var(--ok); color: var(--ok); }
 .run-msg.bad { border-color: var(--bad); color: var(--bad); }
@@ -97,6 +98,20 @@ button.toggle[aria-expanded="false"] .icon { transform: rotate(-90deg); }
 .try-grid { margin-bottom: 0; }
 .try-grid textarea { font-size: 12px; min-height: 190px; }
 .try-out { min-height: 190px; margin: 0; font-size: 12px; overflow: auto; }
+/* URI list query */
+.uri-box { padding: 12px; border: 1px solid var(--border); border-radius: 6px; }
+.uri-fields { margin-top: 12px; }
+.uri-fields[hidden], #uri-query-box[hidden], .uri-list-box[hidden] { display: none; }
+#uri-pipeline { font-size: 13px; }
+.uri-list-box { margin-bottom: 16px; }
+.uri-list-box h3 { margin: 0; font-size: 15px; }
+.uri-list-wrap { max-height: 300px; }
+.uri-list-wrap td:nth-child(2) { white-space: nowrap; font-family: Consolas, monospace; font-size: 12px; }
+.uri-list-wrap td:nth-child(3) { font-family: Consolas, monospace; font-size: 12px; word-break: break-all; }
+.uri-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline; }
+.uri-missing { color: var(--bad); font-size: 13px; }
+.api-call.flash { outline: 2px solid var(--accent); outline-offset: 1px; }
+
 /* API Analysis */
 .api-empty { margin: 0; font-size: 14px; }
 .api-calls { display: grid; gap: 8px; }
