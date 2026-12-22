@@ -54,6 +54,10 @@ button.ghost:hover { background: var(--hover); }
 .hint { font-size: 12px; opacity: .8; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
 .fields select { width: 100%; }
+.range-fields[hidden] { display: none; }
+.range-fields input { width: 100%; }
+.range-hint { grid-column: 1 / -1; margin: -4px 0 0; }
+.range-problem { color: var(--bad); }
 .src-table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
 .src-table th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 6px; border-bottom: 1px solid var(--border); }
 .src-table td { padding: 6px; border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -74,7 +78,7 @@ button.ghost:hover { background: var(--hover); }
 .mode legend { float: left; margin-right: 4px; color: var(--muted); }
 label.radio { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--text); cursor: pointer; }
 .check-cell { display: flex; align-items: flex-end; padding-bottom: 6px; }
-input[type="password"] { width: 100%; padding: 6px 8px; font: 14px/1.4 Consolas, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
+input[type="password"], input[type="datetime-local"] { width: 100%; padding: 6px 8px; font: 14px/1.4 Consolas, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
 button.primary .icon { width: 14px; height: 14px; fill: currentColor; stroke: none; }
 .run-row { display: flex; justify-content: flex-end; margin-top: 16px; }
 #spl-run { display: inline-flex; align-items: center; gap: 8px; margin-top: 0; padding: 9px 22px; font-size: 14px; }

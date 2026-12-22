@@ -8,6 +8,8 @@
     index: "",
     earliest: "-24h",
     latest: "now",
+    from: "", // custom range (earliest === "custom"): "YYYY-MM-DDTHH:MM[:SS]" as typed, Splunk user's time zone
+    to: "",
     terms: [""], // extra search terms (e.g. the Session ID); each is quoted, all must match (AND)
     // URI list query: base query + terms + uriTerms + uriPipeline
     uriEnabled: true,
@@ -26,6 +28,32 @@
   // Value inside a double-quoted Splunk string: escape backslash and quote.
   function quote(value) {
     return '"' + String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+  }
+
+  const CUSTOM = "custom";
+
+  // "2026-12-22T09:30" or "2026-12-22T09:30:15" (datetime-local) -> "12/22/2026:09:30:00",
+  // Splunk's default time format. "" when empty or not a valid date and time.
+  function splunkTime(value) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(value || "").trim());
+    if (!m) return "";
+    const [, y, mo, d, h, mi, s] = m;
+    const dt = new Date(Date.UTC(+y, +mo - 1, +d, +h, +mi, +(s || 0)));
+    if (dt.getUTCMonth() !== +mo - 1 || dt.getUTCDate() !== +d || +h > 23 || +mi > 59 || +(s || 0) > 59) return "";
+    return mo + "/" + d + "/" + y + ":" + h + ":" + mi + ":" + (s || "00");
+  }
+
+  // Problem with a custom range, or "" when fine (or not custom).
+  function rangeProblem(config) {
+    if (String(config.earliest || "").trim() !== CUSTOM) return "";
+    const from = splunkTime(config.from), to = splunkTime(config.to);
+    if (!from && !to) return "Enter a From or To time for the custom time range.";
+    if (String(config.from || "").trim() && !from) return "The From time is not a valid date and time.";
+    if (String(config.to || "").trim() && !to) return "The To time is not a valid date and time.";
+    // "MM/DD/YYYY:HH:MM:SS" -> "YYYYMMDDHHMMSS" so the two can be compared as text.
+    const key = (t) => t.slice(6, 10) + t.slice(0, 2) + t.slice(3, 5) + t.slice(11).replace(/:/g, "");
+    if (from && to && key(from) >= key(to)) return "The From time must be before the To time.";
+    return "";
   }
 
   function activeSources(config) {
@@ -56,8 +84,14 @@
 
     const earliest = String(config.earliest || "").trim();
     const latest = String(config.latest || "").trim();
-    if (earliest) parts.push("earliest=" + earliest);
-    if (earliest && latest && latest !== "now") parts.push("latest=" + latest);
+    if (earliest === CUSTOM) {
+      const from = splunkTime(config.from), to = splunkTime(config.to);
+      if (from) parts.push("earliest=" + quote(from));
+      if (to) parts.push("latest=" + quote(to));
+    } else {
+      if (earliest) parts.push("earliest=" + earliest);
+      if (earliest && latest && latest !== "now") parts.push("latest=" + latest);
+    }
 
     for (const term of activeTerms(config)) parts.push(quote(term));
 
@@ -102,7 +136,7 @@
     return JSON.parse(JSON.stringify(obj));
   }
 
-  const api = { DEFAULT_CONFIG, quote, activeSources, activeTerms, buildQuery, buildUriQuery, buildPerfQuery, checkUrl, clone };
+  const api = { DEFAULT_CONFIG, quote, activeSources, activeTerms, buildQuery, buildUriQuery, buildPerfQuery, splunkTime, rangeProblem, checkUrl, clone };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OAOZSplunk = api;
 })(typeof window !== "undefined" ? window : this);

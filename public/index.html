@@ -68,6 +68,36 @@
             <button id="term-add" class="ghost" type="button">+ Add term</button>
           </div>
 
+          <div class="fields spaced">
+            <div>
+              <label for="spl-earliest">Time range</label>
+              <select id="spl-earliest">
+                <option value="-15m">Last 15 minutes</option>
+                <option value="-1h">Last 1 hour</option>
+                <option value="-4h">Last 4 hours</option>
+                <option value="-24h">Last 24 hours</option>
+                <option value="-7d">Last 7 days</option>
+                <option value="">No time limit (use Splunk picker)</option>
+                <option value="custom">Custom (from / to)</option>
+              </select>
+            </div>
+            <div>
+              <label for="spl-index">Index <span class="hint">(optional)</span></label>
+              <input id="spl-index" type="text" placeholder="e.g. main">
+            </div>
+          </div>
+          <div id="range-fields" class="fields range-fields" hidden>
+            <div>
+              <label for="spl-from">From</label>
+              <input id="spl-from" type="datetime-local" step="1">
+            </div>
+            <div>
+              <label for="spl-to">To <span class="hint">(leave empty for now)</span></label>
+              <input id="spl-to" type="datetime-local" step="1">
+            </div>
+            <p class="hint range-hint">In the time zone of your Splunk user. <span id="range-problem" class="range-problem"></span></p>
+          </div>
+
           <div class="run-row">
             <button id="spl-run" class="primary" type="button">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
@@ -293,24 +323,6 @@
         <div class="card-head">
           <h2>Splunk Sources</h2>
           <button id="src-reset" class="ghost" type="button">Reset to default</button>
-        </div>
-
-        <div class="fields">
-          <div>
-            <label for="spl-earliest">Time range</label>
-            <select id="spl-earliest">
-              <option value="-15m">Last 15 minutes</option>
-              <option value="-1h">Last 1 hour</option>
-              <option value="-4h">Last 4 hours</option>
-              <option value="-24h">Last 24 hours</option>
-              <option value="-7d">Last 7 days</option>
-              <option value="">No time limit (use Splunk picker)</option>
-            </select>
-          </div>
-          <div>
-            <label for="spl-index">Index <span class="hint">(optional)</span></label>
-            <input id="spl-index" type="text" placeholder="e.g. main">
-          </div>
         </div>
 
         <table class="src-table">

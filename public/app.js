@@ -201,6 +201,8 @@ function addTerm(key) {
 function renderSplunkFields() {
   $("spl-index").value = splCfg.index || "";
   $("spl-earliest").value = splCfg.earliest || "";
+  $("spl-from").value = splCfg.from || "";
+  $("spl-to").value = splCfg.to || "";
   $("uri-enabled").checked = splCfg.uriEnabled !== false;
   $("uri-pipeline").value = splCfg.uriPipeline || "";
   $("perf-enabled").checked = splCfg.perfEnabled !== false;
@@ -235,6 +237,8 @@ function showBox(k, enabled) {
 });
 
 function renderQuery() {
+  $("range-fields").hidden = splCfg.earliest !== "custom";
+  $("range-problem").textContent = S.rangeProblem(splCfg);
   const q = S.buildQuery(splCfg);
   $("spl-query").textContent = q || "(select at least one country in Splunk Setup)";
   const uriOn = splCfg.uriEnabled !== false;
@@ -268,6 +272,8 @@ function onSplunkChange() {
 
 $("spl-index").addEventListener("input", (e) => { splCfg.index = e.target.value; onSplunkChange(); });
 $("spl-earliest").addEventListener("change", (e) => { splCfg.earliest = e.target.value; onSplunkChange(); });
+$("spl-from").addEventListener("input", (e) => { splCfg.from = e.target.value; onSplunkChange(); });
+$("spl-to").addEventListener("input", (e) => { splCfg.to = e.target.value; onSplunkChange(); });
 $("term-add").addEventListener("click", () => addTerm("terms"));
 $("uri-term-add").addEventListener("click", () => addTerm("uriTerms"));
 $("uri-enabled").addEventListener("change", (e) => { splCfg.uriEnabled = e.target.checked; onSplunkChange(); });
@@ -388,6 +394,8 @@ function hideRunMessage() { $("run-msg").hidden = true; }
 // button on API Trace, so the message says where to go instead of moving focus.
 function setupProblem() {
   if (!S.activeSources(splCfg).length) return "Select at least one country in Splunk Setup first.";
+  const range = S.rangeProblem(splCfg);
+  if (range) return range + " (Time range in Splunk Search)";
   if (!S.checkUrl(conn.url)) return "Enter the Splunk URL in Splunk Setup, e.g. " + MODE_INFO[conn.mode].placeholder;
   if (!conn.username) return "Enter your Splunk username in Splunk Setup.";
   if (!$("conn-pass").value) return "Enter your Splunk password in Splunk Setup.";

@@ -64,6 +64,21 @@ assert.deepStrictEqual({ ...pm.groups },
   { Endpoint: "/api/v1/create", startTime: "1773108000301", endTime: "1773108000412", diffTime: "111" });
 assert.strictEqual(S.buildPerfQuery(Object.assign({}, u, { sources: [] })), "");
 
+// Custom time range: from / to in Splunk's default time format.
+assert.strictEqual(S.splunkTime("2026-12-22T09:30"), "12/22/2026:09:30:00");
+assert.strictEqual(S.splunkTime("2026-12-22T09:30:15"), "12/22/2026:09:30:15");
+assert.strictEqual(S.splunkTime("2026-02-30T09:30"), "");
+assert.strictEqual(S.splunkTime(""), "");
+const cr = { earliest: "custom", from: "2026-12-22T09:00", to: "2026-12-22T10:30:05", sources: [{ source: "/x" }], terms: ["S1"] };
+assert.strictEqual(S.buildQuery(cr), 'source="/x" earliest="12/22/2026:09:00:00" latest="12/22/2026:10:30:05" "S1"');
+assert.strictEqual(S.buildQuery(Object.assign({}, cr, { to: "" })), 'source="/x" earliest="12/22/2026:09:00:00" "S1"');
+assert.strictEqual(S.buildQuery(Object.assign({}, cr, { from: "" })), 'source="/x" latest="12/22/2026:10:30:05" "S1"');
+assert.strictEqual(S.rangeProblem(cr), "");
+assert.strictEqual(S.rangeProblem({ earliest: "-24h" }), "");
+assert.match(S.rangeProblem({ earliest: "custom", from: "", to: "" }), /From or To/);
+assert.match(S.rangeProblem(Object.assign({}, cr, { to: "2026-12-22T09:00" })), /before/);
+assert.match(S.rangeProblem(Object.assign({}, cr, { from: "2026-13-01T00:00" })), /From time is not valid|not a valid/);
+
 // Splunk URL check.
 assert.ok(S.checkUrl("https://h:8089"));
 assert.strictEqual(S.checkUrl("h:8089"), null);
