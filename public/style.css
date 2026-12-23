@@ -156,6 +156,7 @@ button.toggle[aria-expanded="false"] .icon { transform: rotate(-90deg); }
 .pill.incomplete { color: var(--muted); font-weight: 600; }
 .api-meta { font-size: 12px; color: var(--muted); font-family: Consolas, monospace; }
 .api-body { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px; }
+.api-body.single { grid-template-columns: 1fr; }
 .api-body h3 { margin: 0 0 6px; font-size: 14px; }
 .api-body .lbl { font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
 .api-body pre { padding: 8px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; font-size: 12px; max-height: 360px; overflow: auto; min-height: 1.4em; }

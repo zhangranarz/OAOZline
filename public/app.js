@@ -883,6 +883,9 @@ function renderAnalysis(data, show) {
   renderIssues(r.issues);
   renderPerf(show);
   renderUriList(r.calls, show, mapped);
+  // A call with no URI of its own that the URI List could not place is named after the
+  // first (oldest) URI of the URI List instead of "(no URI logged)".
+  const firstUri = mapped && mapped.length ? mapped[0].uri : "";
 
   r.calls.forEach((c, i) => {
     const d = el("details", "api-call");
@@ -891,7 +894,13 @@ function renderAnalysis(data, show) {
     const s = el("summary");
     s.appendChild(el("span", "api-num", "#" + (i + 1)));
     s.appendChild(el("span", "pill method", c.method || "?"));
-    s.appendChild(el("span", "api-uri", show(c.uri) || (c.inferredUri ? show(c.inferredUri) : "(no URI logged)")));
+    const guessUri = !c.uri && !c.inferredUri ? firstUri : "";
+    s.appendChild(el("span", "api-uri", show(c.uri) || show(c.inferredUri || guessUri) || "(no URI logged)"));
+    if (guessUri) {
+      const tag = el("span", "pill incomplete", "First URI (guess)");
+      tag.title = "No URI logged and this call could not be matched: the first URI of the URI List is shown";
+      s.appendChild(tag);
+    }
     if (!c.uri && c.inferredUri) {
       const tag = el("span", "pill incomplete", "URI from URI List");
       tag.title = c.joined
@@ -915,9 +924,15 @@ function renderAnalysis(data, show) {
     d.appendChild(s);
     d.appendChild(refPanel(c, show));
 
-    const body = el("div", "api-body");
-    body.appendChild(apiSide("Request", c.request, show));
-    body.appendChild(apiSide("Response" + (c.statusText ? " · " + c.statusText : ""), c.response, show));
+    // A partial call (the extract starts or ends mid-call) shows only the side it has.
+    const has = (v) => !!String(v || "").trim();
+    const hasReq = has(c.method) || has(c.request.headers) || has(c.request.body);
+    const hasResp = has(c.status) || has(c.statusText) || has(c.response.headers) || has(c.response.body);
+    const showReq = hasReq || c.begun || !hasResp;
+    const showResp = hasResp || c.complete.response || !hasReq;
+    const body = el("div", "api-body" + (showReq && showResp ? "" : " single"));
+    if (showReq) body.appendChild(apiSide("Request", c.request, show));
+    if (showResp) body.appendChild(apiSide("Response" + (c.statusText ? " · " + c.statusText : ""), c.response, show));
     d.appendChild(body);
 
     const lines = el("details", "api-lines");
