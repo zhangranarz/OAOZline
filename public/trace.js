@@ -20,6 +20,17 @@
   const MARK_RE = /^=+\s*(request|response)\s+(begin|end)\s*=+\s*$/i;
   const FIELD_RE = /^(URI|Method|Headers|Status code|Status text)\s*:\s?(.*)$/i;
   const BODY_RE = /^(Request|Requst|Response)\s*body\s*:\s?(.*)$/i;
+  // Tags some loggers put before the message, e.g. "[AUDIT ok guest] Request body: {...}".
+  const TAGS_RE = /^(?:\[[^\]]*\]\s*)+/;
+  const core = (msg) => String(msg).trim().replace(TAGS_RE, "");
+  // Free-text body lines with a JSON value, e.g. "notify client Response: {...}".
+  const NAMED_BODY_RE = /^(.*?)\b(Request|Requst|Response)\s*:\s*([[{].*)$/i;
+  // Returns { part, body } for a body line, else null.
+  function bodyOf(msg) {
+    const m = BODY_RE.exec(msg) || NAMED_BODY_RE.exec(msg);
+    if (!m) return null;
+    return { part: m[m.length - 2].toLowerCase() === "response" ? "response" : "request", body: m[m.length - 1], named: m.length === 4 };
+  }
 
   function parseLine(text) {
     const m = LINE_RE.exec(String(text).replace(/\s+$/, ""));
@@ -33,8 +44,8 @@
   // is a RequestLogging message; it is grouped by the row's SessionId/SpanId when the
   // query gave them, else by country.
   function parseBare(text, country, sessionId, spanId) {
-    const msg = String(text).trim();
-    if (!MARK_RE.test(msg) && !FIELD_RE.test(msg) && !BODY_RE.test(msg)) return null;
+    const msg = core(text);
+    if (!MARK_RE.test(msg) && !FIELD_RE.test(msg) && !bodyOf(msg)) return null;
     return {
       ts: "", thread: "", level: "", app: country || "", logger: "", message: msg,
       traceId: sessionId || "", spanId: sessionId || spanId ? spanId || "" : country || "",
@@ -127,7 +138,7 @@
       const p = line.parsed;
       if (!p) { unmatched++; continue; }
       const key = p.traceId + "|" + p.spanId;
-      const msg = p.message.trim();
+      const msg = core(p.message);
       let call = open[key];
 
       const mark = MARK_RE.exec(msg);
@@ -149,15 +160,15 @@
       }
 
       const field = FIELD_RE.exec(msg);
-      const body = BODY_RE.exec(msg);
+      const body = field ? null : bodyOf(msg);
       if (!field && !body) { unmatched++; continue; }
       if (!call) call = open[key] = newCall(p, line); // log started mid-call (e.g. max results)
       addLine(call, line);
       if (!isNaN(line.time)) call.endTime = line.time;
 
       if (body) {
-        const part = body[1].toLowerCase() === "response" ? "response" : "request";
-        call[part].body = body[2];
+        // A free-text body line does not replace a body the call already has.
+        if (!body.named || !call[body.part].body) call[body.part].body = body.body;
         continue;
       }
       const name = field[1].toLowerCase();

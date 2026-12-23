@@ -241,24 +241,6 @@
       </section>
 
       <section class="panel" role="tabpanel" id="panel-analysis" aria-labelledby="tab-analysis" hidden>
-        <div class="card" id="issue-card" hidden>
-          <div class="card-head">
-            <h2>Errors and warnings</h2>
-            <div class="row-actions">
-              <span id="issue-info" class="hint"></span>
-              <button id="issue-toggle" class="ghost toggle" type="button" aria-expanded="false" aria-controls="issue-wrap">
-                <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-                <span>Show</span>
-              </button>
-            </div>
-          </div>
-          <div class="table-wrap" id="issue-wrap" hidden>
-            <table class="results-table issue-table">
-              <thead><tr><th>#</th><th>Level</th><th>Sequence</th><th>Time</th><th>Country</th><th>Log line</th><th>API call</th></tr></thead>
-              <tbody id="issue-body"></tbody>
-            </table>
-          </div>
-        </div>
         <div class="card">
           <div class="card-head">
             <h2>API Calls</h2>
@@ -306,6 +288,24 @@
           </div>
           <p id="api-empty" class="hint api-empty">Run in Splunk to see the API calls from the log.</p>
           <div id="api-calls" class="api-calls"></div>
+        </div>
+        <div class="card" id="issue-card" hidden>
+          <div class="card-head">
+            <h2>Errors and warnings not linked to an API call</h2>
+            <div class="row-actions">
+              <span id="issue-info" class="hint"></span>
+              <button id="issue-toggle" class="ghost toggle" type="button" aria-expanded="false" aria-controls="issue-wrap">
+                <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                <span>Show</span>
+              </button>
+            </div>
+          </div>
+          <div class="table-wrap" id="issue-wrap" hidden>
+            <table class="results-table issue-table">
+              <thead><tr><th>#</th><th>Level</th><th>Sequence</th><th>Time</th><th>Country</th><th>Log line</th><th>Reason</th></tr></thead>
+              <tbody id="issue-body"></tbody>
+            </table>
+          </div>
         </div>
       </section>
     </section>

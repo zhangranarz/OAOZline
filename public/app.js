@@ -763,10 +763,11 @@ const MATCH_TEXT = { span: "same span", session: "same session", country: "same 
 const issueHow = (x) => [MATCH_TEXT[x.match], WHERE_TEXT[x.where]].filter(Boolean).join(", ");
 const issueSeq = (x) => (x.seq != null ? "#" + x.seq : "");
 
-// The ERROR / WARN lines tied to one call. Log lines may carry data, so they are always masked.
+// The ERROR / WARN lines tied to one call, folded (closed) by default.
+// Log lines may carry data, so they are always masked.
 function issuePanel(issues) {
-  const box = el("div", "api-issues");
-  box.appendChild(el("div", "lbl", "Errors and warnings (" + issues.length + ")"));
+  const box = el("details", "api-issues");
+  box.appendChild(el("summary", null, "Errors and warnings (" + issues.length + ")"));
   for (const x of issues) {
     const row = el("div", "issue-row");
     row.appendChild(el("span", "pill lvl-" + x.level.toLowerCase(), x.level));
@@ -787,17 +788,18 @@ function setIssuesOpen(open) {
 }
 $("issue-toggle").addEventListener("click", () => setIssuesOpen($("issue-wrap").hidden));
 
-// Every ERROR / WARN line found, with the call it is tied to (or none).
-function renderIssues(issues, calls, show) {
+// ERROR / WARN lines not linked to any API call (linked ones show inside their call).
+function renderIssues(issues) {
   const box = $("issue-card");
   const body = $("issue-body");
   body.textContent = "";
-  box.hidden = !issues.length;
-  if (!issues.length) return;
-  const tied = issues.filter((x) => x.call !== -1).length;
-  $("issue-info").textContent = issues.length + " line" + (issues.length === 1 ? "" : "s") + " · " +
-    tied + " tied to a call · " + (issues.length - tied) + " not";
-  issues.forEach((x, i) => {
+  const loose = issues.filter((x) => x.call === -1);
+  box.hidden = !loose.length;
+  if (!loose.length) return;
+  const e = loose.filter((x) => x.level !== "WARN").length, w = loose.length - e;
+  $("issue-info").textContent = loose.length + " line" + (loose.length === 1 ? "" : "s") + " · " +
+    [e ? e + " ERROR" : "", w ? w + " WARN" : ""].filter(Boolean).join(" · ");
+  loose.forEach((x, i) => {
     const tr = el("tr");
     tr.appendChild(el("td", null, String(i + 1)));
     tr.appendChild(el("td", "lvl lvl-" + x.level.toLowerCase(), x.level));
@@ -805,19 +807,7 @@ function renderIssues(issues, calls, show) {
     tr.appendChild(el("td", "time", x.timeText));
     tr.appendChild(el("td", null, x.country));
     tr.appendChild(el("td", "raw", maskAlways(x.text)));
-    const cell = el("td");
-    if (x.call === -1) {
-      cell.appendChild(el("span", "uri-missing", x.sessionId ? "no call in this session" : "no call found"));
-    } else {
-      const c = calls[x.call];
-      const a = el("button", "uri-link", "#" + (x.call + 1) + " " + (c.method || "") + " · " + (show(c.uri) || "(no URI)"));
-      a.type = "button";
-      a.title = issueHow(x);
-      a.addEventListener("click", () => openCall(x.call));
-      cell.appendChild(a);
-      cell.appendChild(el("div", "hint", issueHow(x)));
-    }
-    tr.appendChild(cell);
+    tr.appendChild(el("td", "uri-missing", x.sessionId ? "no call in this session" : "no call found"));
     body.appendChild(tr);
   });
 }
@@ -881,7 +871,7 @@ function renderAnalysis(data, show) {
       " · " + nWarn + " warning" + (nWarn === 1 ? "" : "s");
   }
   renderSessions(r.calls, show);
-  renderIssues(r.issues, r.calls, show);
+  renderIssues(r.issues);
   renderPerf(show);
   renderUriList(r.calls, show);
 
@@ -913,7 +903,6 @@ function renderAnalysis(data, show) {
     s.appendChild(el("span", "api-meta", show(meta)));
     d.appendChild(s);
     d.appendChild(refPanel(c, show));
-    if (c.issues.length) d.appendChild(issuePanel(c.issues));
 
     const body = el("div", "api-body");
     body.appendChild(apiSide("Request", c.request, show));
@@ -929,6 +918,7 @@ function renderAnalysis(data, show) {
     const text = c.lines.map((l, k) => (c.lineSeq[k] != null ? "#" + String(c.lineSeq[k]).padEnd(seqW) + "  " : "") + l).join("\n");
     lines.appendChild(el("pre", null, maskAlways(text)));
     d.appendChild(lines);
+    if (c.issues.length) d.appendChild(issuePanel(c.issues));
     list.appendChild(d);
   });
 }

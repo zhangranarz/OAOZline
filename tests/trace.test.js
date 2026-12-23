@@ -400,4 +400,53 @@ assert.deepStrictEqual(T.mapUris([
 const noResp = [endCalls[0], Object.assign({}, endCalls[1], { status: "", response: { headers: "", body: "" } })];
 assert.strictEqual(T.mapUris([{ time: t(301), uri: "https://api.example.test/one" }, { time: t(308), uri: "https://api.example.test/x" }], noResp)[1].call, -1);
 
+// Tags before the message ("[AUDIT ...] Request body: ...") are skipped, in raw lines and bare messages.
+const TAG = "[AUDIT ok guest] ";
+const tagRows = [
+  ["", SP + TAG + "Request body: {\"id\":\"one\"}"],
+  ["", SP + "==========request end=========="],
+  ["TH", TAG + "==========request begin=========="],
+  ["TH", TAG + "URI : https://api.example.test/two"],
+  ["TH", TAG + "Request body: {\"id\":\"two\"}"],
+  ["TH", "[AUDIT] [x] Response body: {\"ok\":true}"],
+].map(([c, m], i) => ({ Sequence: String(i + 1), _time: "2026-03-10T10:00:01.000+08:00", Country: c || "SG", Message: m }));
+const tr = T.parseEvents(tagRows);
+assert.strictEqual(tr.unmatched, 0);
+assert.strictEqual(tr.calls.length, 2);
+assert.strictEqual(tr.calls[0].request.body, "{\"id\":\"one\"}");
+assert.strictEqual(tr.calls[0].begun, false);
+assert.strictEqual(tr.calls[1].uri, "https://api.example.test/two");
+assert.strictEqual(tr.calls[1].request.body, "{\"id\":\"two\"}");
+assert.strictEqual(tr.calls[1].response.body, "{\"ok\":true}");
+// The tagged Request body before the first "request begin" is mapped to the first URI.
+const tm = T.mapUris([{ time: Date.parse("2026-03-10T10:00:01.000+08:00"), uri: "https://api.example.test/one" }, { time: Date.parse("2026-03-10T10:00:01.000+08:00"), uri: "https://api.example.test/two" }].reverse(), tr.calls);
+assert.deepStrictEqual(tm.map((x) => [x.call, x.inferred]), [[0, "request"], [1, ""]]);
+
+// Free-text body lines with JSON ("notify client Response: {...}") count as bodies.
+const nameRows = [
+  "==========request begin==========",
+  "URI : https://api.example.test/one",
+  "Request body: {\"id\":\"one\"}",
+  "==========response begin==========",
+  "Status code : 200 OK",
+  "Response body: {\"ok\":true}",
+  TAG + "notify client Response: {\"late\":true}", // the call has a body: not replaced
+  "==========response end==========",
+  TAG + "check Response: OK",                        // not JSON: not a body
+  TAG + "notify client Response: {\"clientRef\":\"demo\"}",
+].map((m, i) => ({ Sequence: String(i + 1), _time: "2026-03-10T10:00:01.000+08:00", Country: "TH", Message: m }));
+const nr = T.parseEvents(nameRows);
+assert.strictEqual(nr.unmatched, 1);
+assert.strictEqual(nr.calls.length, 2);
+assert.strictEqual(nr.calls[0].response.body, "{\"ok\":true}");
+assert.strictEqual(nr.calls[0].lines.length, 8);
+assert.strictEqual(nr.calls[1].response.body, "{\"clientRef\":\"demo\"}");
+assert.strictEqual(nr.calls[1].begun, false);
+// That last Response (after the last "response end") is mapped to the URI that is not in the extract.
+const nt = Date.parse("2026-03-10T10:00:01.000+08:00");
+const nm = T.mapUris([{ time: nt, uri: "https://api.example.test/two" }, { time: nt, uri: "https://api.example.test/one" }], nr.calls);
+assert.deepStrictEqual(nm.map((x) => [x.uri, x.call, x.inferred]),
+  [["https://api.example.test/one", 0, ""], ["https://api.example.test/two", 1, "response"]]);
+assert.strictEqual(T.parseEvents([{ _raw: SP + "update Request: [1,2]" }]).calls[0].request.body, "[1,2]");
+
 console.log("trace.test.js: all passed");
