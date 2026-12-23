@@ -325,12 +325,14 @@
           <button id="src-reset" class="ghost" type="button">Reset to default</button>
         </div>
 
-        <table class="src-table">
+        <table class="src-table sources-table">
           <thead>
             <tr>
               <th class="col-on"><input type="checkbox" id="src-all" aria-label="Select all countries"></th>
               <th class="col-label">Country</th>
-              <th>OAO</th>
+              <th>Source file</th>
+              <th class="col-pattern">Log file name pattern <span class="hint">(regex on source)</span></th>
+              <th class="col-raw">Raw message</th>
               <th class="col-act"><span class="sr-only">Remove</span></th>
             </tr>
           </thead>
@@ -339,6 +341,17 @@
         <div class="row-actions">
           <button id="src-add" class="ghost" type="button">+ Add row</button>
           <span id="src-summary" class="hint"></span>
+        </div>
+        <p class="hint">Raw message <strong>Yes</strong>: the log line is the event itself (_raw). <strong>No</strong>: the event is JSON; the log line and its order are read from these fields.</p>
+        <div class="fields">
+          <div>
+            <label for="spl-json-msg">JSON message field <span class="hint">(Raw message No)</span></label>
+            <input id="spl-json-msg" type="text" spellcheck="false" placeholder="message">
+          </div>
+          <div>
+            <label for="spl-json-seq">JSON sequence field <span class="hint">(optional; orders lines with the same time)</span></label>
+            <input id="spl-json-seq" type="text" spellcheck="false" placeholder="sequence">
+          </div>
         </div>
       </div>
     </section>

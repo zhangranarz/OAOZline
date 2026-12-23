@@ -65,6 +65,11 @@ button.ghost:hover { background: var(--hover); }
 .col-on { width: 44px; text-align: center !important; }
 .src-table td:first-child { text-align: center; }
 .col-label { width: 28%; }
+.sources-table { table-layout: fixed; }
+.sources-table .col-label { width: 80px; }
+.col-pattern { width: 160px; }
+.col-raw { width: 116px; }
+.src-table select { width: 100%; min-width: 0; padding: 5px 6px; }
 .col-act { width: 40px; }
 .icon-btn { display: inline-flex; padding: 4px; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
 .icon-btn:hover { color: var(--bad); background: var(--hover); }

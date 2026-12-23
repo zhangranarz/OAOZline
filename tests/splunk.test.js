@@ -4,7 +4,7 @@ const S = require("../public/splunk.js");
 
 // Default: SG selected, MY not.
 const d = S.clone(S.DEFAULT_CONFIG);
-assert.strictEqual(S.buildQuery(d), 'source="/var/sg/log/pods/spl-banking-*log" earliest=-24h');
+assert.strictEqual(S.buildSearch(d), 'source="/var/sg/log/pods/spl-banking-*log" earliest=-24h');
 
 // Both countries selected -> OR group; disabled and blank rows are skipped.
 d.sources[1].enabled = true;
@@ -12,29 +12,29 @@ d.sources.push({ enabled: false, country: "TH", source: "/ignored" });
 d.sources.push({ enabled: true, country: "XX", source: "   " });
 d.index = "main";
 d.terms = ["ERROR"];
-assert.strictEqual(S.buildQuery(d),
+assert.strictEqual(S.buildSearch(d),
   'index="main" (source="/var/sg/log/pods/spl-banking-*log" OR source="/var/my/log/pods/spl-banking-*log") earliest=-24h "ERROR"');
 
 // Multiple terms: each quoted, blanks skipped, user-typed outer quotes not doubled,
 // inner quotes escaped.
 assert.deepStrictEqual(S.activeTerms({ terms: ["", "  "] }), []);
 assert.strictEqual(
-  S.buildQuery({ earliest: "", sources: [{ source: "/x" }], terms: ["ERROR", "", '"REF123"', " timeout ", 'say "hi"'] }),
+  S.buildSearch({ earliest: "", sources: [{ source: "/x" }], terms: ["ERROR", "", '"REF123"', " timeout ", 'say "hi"'] }),
   'source="/x" "ERROR" "REF123" "timeout" "say \\"hi\\""');
-assert.strictEqual(S.buildQuery({ earliest: "", sources: [] }), ""); // terms missing
+assert.strictEqual(S.buildSearch({ earliest: "", sources: [] }), ""); // terms missing
 
 // Escaping and empty config.
 assert.strictEqual(S.quote('a"b\\c'), '"a\\"b\\\\c"');
-assert.strictEqual(S.buildQuery({ sources: [], earliest: "" }), "");
+assert.strictEqual(S.buildSearch({ sources: [], earliest: "" }), "");
 
 // clone() must not share arrays with the default.
 assert.notStrictEqual(d.sources, S.DEFAULT_CONFIG.sources);
-assert.strictEqual(S.DEFAULT_CONFIG.sources.length, 2);
+assert.strictEqual(S.DEFAULT_CONFIG.sources.length, 3);
 
 // URI list query: default terms + corrected rex pipeline.
 const u = S.clone(S.DEFAULT_CONFIG);
 u.terms = ["AAAAAAAAA"];
-assert.strictEqual(S.buildQuery(u), 'source="/var/sg/log/pods/spl-banking-*log" earliest=-24h "AAAAAAAAA"');
+assert.strictEqual(S.buildSearch(u), 'source="/var/sg/log/pods/spl-banking-*log" earliest=-24h "AAAAAAAAA"');
 assert.strictEqual(S.buildUriQuery(u),
   'source="/var/sg/log/pods/spl-banking-*log" earliest=-24h "AAAAAAAAA" "/api/" "URI" ' +
   '| rex field=_raw "(?i)\\bURI\\s*:\\s*(?<URI>https?://[^\\s\\]\\}\\"]+)" | table _time URI');
@@ -70,14 +70,54 @@ assert.strictEqual(S.splunkTime("2026-12-22T09:30:15"), "12/22/2026:09:30:15");
 assert.strictEqual(S.splunkTime("2026-02-30T09:30"), "");
 assert.strictEqual(S.splunkTime(""), "");
 const cr = { earliest: "custom", from: "2026-12-22T09:00", to: "2026-12-22T10:30:05", sources: [{ source: "/x" }], terms: ["S1"] };
-assert.strictEqual(S.buildQuery(cr), 'source="/x" earliest="12/22/2026:09:00:00" latest="12/22/2026:10:30:05" "S1"');
-assert.strictEqual(S.buildQuery(Object.assign({}, cr, { to: "" })), 'source="/x" earliest="12/22/2026:09:00:00" "S1"');
-assert.strictEqual(S.buildQuery(Object.assign({}, cr, { from: "" })), 'source="/x" latest="12/22/2026:10:30:05" "S1"');
+assert.strictEqual(S.buildSearch(cr), 'source="/x" earliest="12/22/2026:09:00:00" latest="12/22/2026:10:30:05" "S1"');
+assert.strictEqual(S.buildSearch(Object.assign({}, cr, { to: "" })), 'source="/x" earliest="12/22/2026:09:00:00" "S1"');
+assert.strictEqual(S.buildSearch(Object.assign({}, cr, { from: "" })), 'source="/x" latest="12/22/2026:10:30:05" "S1"');
 assert.strictEqual(S.rangeProblem(cr), "");
 assert.strictEqual(S.rangeProblem({ earliest: "-24h" }), "");
 assert.match(S.rangeProblem({ earliest: "custom", from: "", to: "" }), /From or To/);
 assert.match(S.rangeProblem(Object.assign({}, cr, { to: "2026-12-22T09:00" })), /before/);
 assert.match(S.rangeProblem(Object.assign({}, cr, { from: "2026-13-01T00:00" })), /From time is not valid|not a valid/);
+
+// Analysis pipeline from the country rows: one raw, one JSON country.
+const mix = Object.assign(S.clone(S.DEFAULT_CONFIG), {
+  earliest: "-24h", terms: ["sessionid"], jsonMessageField: "message", jsonSequenceField: "sequence",
+  sources: [
+    { country: "SG", source: "/var/sg/log/pods/spl-banking-*log", pattern: "/sg/", raw: true },
+    { country: "TH", source: "/var/th/log/pods/spl-banking-*log", pattern: "/th/", raw: false },
+  ],
+});
+assert.strictEqual(S.buildQuery(mix), [
+  '(source="/var/sg/log/pods/spl-banking-*log" OR source="/var/th/log/pods/spl-banking-*log") earliest=-24h "sessionid"',
+  '| eval Country=case(match(source,"/sg/"), "SG", match(source,"/th/"), "TH", true(), "Other")',
+  "| spath path=sequence output=LogSequence",
+  "| spath path=message output=JsonMessage",
+  "| eval LogSequence=tonumber(LogSequence)",
+  '| eval Message=if(Country="TH", coalesce(JsonMessage, _raw), _raw)',
+  '| eval SortSequence=if(Country="TH", LogSequence, null())',
+  "| sort 0 _time SortSequence source _cd",
+  "| streamstats count as Sequence",
+  "| table Sequence _time Country Message",
+].join("\n"));
+// The URI list and performance searches use the search part only.
+assert.ok(S.buildUriQuery(mix).startsWith('(source="/var/sg/log/pods/spl-banking-*log" OR source="/var/th/log/pods/spl-banking-*log") earliest=-24h "sessionid" "/api/"'));
+assert.ok(!S.buildUriQuery(mix).includes("Country"));
+// All raw: no spath. Blank pattern: like() on the source. Old rows without raw/pattern count as raw.
+assert.strictEqual(S.buildPipeline({ sources: [{ country: "SG", source: "/a/*log" }] }), [
+  '| eval Country=case(like(source,"/a/%log"), "SG", true(), "Other")',
+  "| eval Message=_raw",
+  "| sort 0 _time source _cd",
+  "| streamstats count as Sequence",
+  "| table Sequence _time Country Message",
+].join("\n"));
+// Two JSON countries -> in(); no sequence field -> no SortSequence; odd field names quoted.
+const two = S.buildPipeline({ jsonMessageField: "log msg", jsonSequenceField: "", sources: [
+  { country: "TH", source: "/th", raw: false }, { country: "VN", source: "/vn", raw: false }] });
+assert.ok(two.includes('| spath path="log msg" output=JsonMessage'));
+assert.ok(two.includes('| eval Message=if(in(Country, "TH", "VN"), coalesce(JsonMessage, _raw), _raw)'));
+assert.ok(!two.includes("SortSequence") && two.includes("| sort 0 _time source _cd"));
+assert.strictEqual(S.buildPipeline({ sources: [] }), "");
+assert.strictEqual(S.buildQuery({ sources: [] }), "");
 
 // Splunk URL check.
 assert.ok(S.checkUrl("https://h:8089"));

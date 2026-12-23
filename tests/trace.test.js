@@ -238,4 +238,31 @@ assert.strictEqual(T.epochMs(1773108000100), 1773108000100);
 assert.strictEqual(T.epochMs(1773108000), 1773108000000);
 assert.strictEqual(T.epochMs(42), null);
 
+// Rows of the analysis query: Message instead of _raw, Sequence gives the order (here the
+// rows arrive shuffled and share one _time), and JSON-country messages have no prefix.
+const SP = "10/03/26.700 [Default] info [DemoApp] [trace-sg] [span-sg] c.e.RequestLogging - ";
+const seqRows = [
+  { Sequence: "3", _time: "2026-03-10T10:00:00.000+08:00", Country: "SG", Message: SP + "Requst body:{\"a\":1}" },
+  { Sequence: "1", _time: "2026-03-10T10:00:00.000+08:00", Country: "SG", Message: SP + "==========request begin==========" },
+  { Sequence: "2", _time: "2026-03-10T10:00:00.000+08:00", Country: "SG", Message: SP + "URI : https://api.example.test/sg" },
+  { Sequence: "4", _time: "2026-03-10T10:00:00.000+08:00", Country: "SG", Message: SP + "==========request end==========" },
+  { Sequence: "5", _time: "2026-03-10T10:00:01.000+08:00", Country: "TH", Message: "==========request begin==========", _raw: "{\"message\":\"x\"}" },
+  { Sequence: "6", _time: "2026-03-10T10:00:01.000+08:00", Country: "TH", Message: "URI : https://api.example.test/th" },
+  { Sequence: "7", _time: "2026-03-10T10:00:01.000+08:00", Country: "TH", Message: "Method : GET" },
+  { Sequence: "8", _time: "2026-03-10T10:00:01.000+08:00", Country: "TH", Message: "==========response begin==========" },
+  { Sequence: "9", _time: "2026-03-10T10:00:01.000+08:00", Country: "TH", Message: "Status code : 200 OK" },
+  { Sequence: "10", _time: "2026-03-10T10:00:01.000+08:00", Country: "TH", Message: "==========response end==========" },
+  { Sequence: "11", _time: "2026-03-10T10:00:01.000+08:00", Country: "TH", Message: "some other TH line" },
+];
+const sr = T.parseEvents(seqRows);
+assert.strictEqual(sr.calls.length, 2);
+assert.strictEqual(sr.calls[0].uri, "https://api.example.test/sg");
+assert.strictEqual(sr.calls[0].request.body, "{\"a\":1}");
+assert.strictEqual(sr.calls[0].complete.request, true);
+assert.strictEqual(sr.calls[1].uri, "https://api.example.test/th");
+assert.strictEqual(sr.calls[1].method, "GET");
+assert.strictEqual(sr.calls[1].status, "200 OK");
+assert.strictEqual(sr.calls[1].app, "TH");
+assert.strictEqual(sr.unmatched, 1);
+
 console.log("trace.test.js: all passed");

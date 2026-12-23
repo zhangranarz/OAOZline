@@ -123,8 +123,22 @@ function renderSourceRows() {
     source.type = "text";
     source.value = src.source || "";
     source.placeholder = "/var/xx/log/pods/spl-banking-*log";
-    source.setAttribute("aria-label", "OAO source path, row " + (i + 1));
+    source.setAttribute("aria-label", "Source file, row " + (i + 1));
     source.addEventListener("input", () => { src.source = source.value; onSplunkChange(); });
+
+    const pattern = document.createElement("input");
+    pattern.type = "text";
+    pattern.value = src.pattern || "";
+    pattern.placeholder = "e.g. /sg/ (blank = source file)";
+    pattern.spellcheck = false;
+    pattern.setAttribute("aria-label", "Log file name pattern, row " + (i + 1));
+    pattern.addEventListener("input", () => { src.pattern = pattern.value; onSplunkChange(); });
+
+    const raw = document.createElement("select");
+    raw.innerHTML = '<option value="yes">Yes</option><option value="no">No (JSON)</option>';
+    raw.value = src.raw === false ? "no" : "yes";
+    raw.setAttribute("aria-label", "Raw message, row " + (i + 1));
+    raw.addEventListener("change", () => { src.raw = raw.value === "yes"; onSplunkChange(); });
 
     const del = document.createElement("button");
     del.type = "button";
@@ -138,7 +152,7 @@ function renderSourceRows() {
       onSplunkChange();
     });
 
-    for (const el of [on, country, source, del]) {
+    for (const el of [on, country, source, pattern, raw, del]) {
       const td = document.createElement("td");
       td.appendChild(el);
       tr.appendChild(td);
@@ -149,7 +163,7 @@ function renderSourceRows() {
 
 // Editable list of quoted search terms, stored in splCfg[key].
 const TERM_LISTS = {
-  terms: { ul: "term-rows", first: "e.g. Session ID", other: "Another term", name: "Search term" },
+  terms: { ul: "term-rows", first: "e.g. Session Id or Trace Id", other: "Another term", name: "Search term" },
   uriTerms: { ul: "uri-term-rows", first: "e.g. /api/", other: "Another term", name: "URI search term" },
   perfTerms: { ul: "perf-term-rows", first: "e.g. diffTime in ms::", other: "Another term", name: "Performance search term" },
 };
@@ -202,6 +216,8 @@ function renderSplunkFields() {
   $("spl-index").value = splCfg.index || "";
   $("spl-earliest").value = splCfg.earliest || "";
   $("spl-from").value = splCfg.from || "";
+  $("spl-json-msg").value = splCfg.jsonMessageField || "";
+  $("spl-json-seq").value = splCfg.jsonSequenceField || "";
   $("spl-to").value = splCfg.to || "";
   $("uri-enabled").checked = splCfg.uriEnabled !== false;
   $("uri-pipeline").value = splCfg.uriPipeline || "";
@@ -273,6 +289,8 @@ function onSplunkChange() {
 $("spl-index").addEventListener("input", (e) => { splCfg.index = e.target.value; onSplunkChange(); });
 $("spl-earliest").addEventListener("change", (e) => { splCfg.earliest = e.target.value; onSplunkChange(); });
 $("spl-from").addEventListener("input", (e) => { splCfg.from = e.target.value; onSplunkChange(); });
+$("spl-json-msg").addEventListener("input", (e) => { splCfg.jsonMessageField = e.target.value; onSplunkChange(); });
+$("spl-json-seq").addEventListener("input", (e) => { splCfg.jsonSequenceField = e.target.value; onSplunkChange(); });
 $("spl-to").addEventListener("input", (e) => { splCfg.to = e.target.value; onSplunkChange(); });
 $("term-add").addEventListener("click", () => addTerm("terms"));
 $("uri-term-add").addEventListener("click", () => addTerm("uriTerms"));
@@ -282,11 +300,11 @@ $("perf-term-add").addEventListener("click", () => addTerm("perfTerms"));
 $("perf-enabled").addEventListener("change", (e) => { splCfg.perfEnabled = e.target.checked; onSplunkChange(); });
 $("perf-pipeline").addEventListener("input", (e) => { splCfg.perfPipeline = e.target.value; onSplunkChange(); });
 $("src-add").addEventListener("click", () => {
-  splCfg.sources.push({ enabled: true, country: "", source: "" });
+  splCfg.sources.push({ enabled: true, country: "", source: "", pattern: "", raw: true });
   renderSourceRows();
   onSplunkChange();
   const inputs = $("src-rows").querySelectorAll('input[type="text"]');
-  inputs[inputs.length - 2].focus(); // new row's Country cell
+  inputs[inputs.length - 3].focus(); // new row's Country cell
 });
 $("src-all").addEventListener("change", (e) => {
   splCfg.sources.forEach((s) => { s.enabled = e.target.checked; });
@@ -470,7 +488,7 @@ async function runInSplunk() {
   }
 }
 
-const PREFERRED_COLS = ["_time", "host", "source", "sourcetype", "_raw"];
+const PREFERRED_COLS = ["Sequence", "_time", "Country", "host", "source", "sourcetype", "Message", "_raw"];
 const MAX_COLS = 8;
 
 function pickColumns(fields) {
@@ -479,9 +497,11 @@ function pickColumns(fields) {
     if (cols.length >= MAX_COLS) break;
     if (!cols.includes(f) && f[0] !== "_") cols.push(f);
   }
-  // Keep _raw last: it is the widest column.
-  const i = cols.indexOf("_raw");
-  if (i !== -1) cols.push(cols.splice(i, 1)[0]);
+  // Keep Message and _raw last: they are the widest columns.
+  for (const wide of ["Message", "_raw"]) {
+    const i = cols.indexOf(wide);
+    if (i !== -1) cols.push(cols.splice(i, 1)[0]);
+  }
   return cols;
 }
 
@@ -634,7 +654,7 @@ function renderResults(data, secs) {
       const td = document.createElement("td");
       const v = row[c];
       td.textContent = show(Array.isArray(v) ? v.join("\n") : v == null ? "" : String(v));
-      if (c === "_raw") td.className = "raw";
+      if (c === "_raw" || c === "Message") td.className = "raw";
       else if (c === "_time") td.className = "time";
       r.appendChild(td);
     }

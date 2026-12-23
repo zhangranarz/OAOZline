@@ -19,10 +19,16 @@
     perfEnabled: true,
     perfTerms: ["startTime::", "endTime::", "diffTime in ms::"],
     perfPipeline: '| rex field=_raw "(?<Endpoint>/\\S+)\\s*\\|\\s*startTime::\\s*(?<startTime>\\d+)\\s+endTime::\\s*(?<endTime>\\d+)\\s+diffTime in ms::\\s*(?<diffTime>\\d+)" | table Endpoint startTime endTime diffTime',
+    // Country rows. pattern: regex matched against source to tell the country apart
+    // (blank = the source path itself). raw: true = the log line is _raw; false = the
+    // event is JSON, the line is in jsonMessageField and the order in jsonSequenceField.
     sources: [
-      { enabled: true, country: "SG", source: "/var/sg/log/pods/spl-banking-*log" },
-      { enabled: false, country: "MY", source: "/var/my/log/pods/spl-banking-*log" },
+      { enabled: true, country: "SG", source: "/var/sg/log/pods/spl-banking-*log", pattern: "/sg/", raw: true },
+      { enabled: false, country: "MY", source: "/var/my/log/pods/spl-banking-*log", pattern: "/my/", raw: true },
+      { enabled: false, country: "TH", source: "/var/th/log/pods/spl-banking-*log", pattern: "/th/", raw: false },
     ],
+    jsonMessageField: "message",
+    jsonSequenceField: "sequence",
   };
 
   // Value inside a double-quoted Splunk string: escape backslash and quote.
@@ -56,10 +62,20 @@
     return "";
   }
 
-  function activeSources(config) {
+  // Selected rows with a source, trimmed: [{ country, source, pattern, raw }].
+  function activeRows(config) {
     return (config.sources || [])
       .filter((s) => s && s.enabled !== false && String(s.source || "").trim() !== "")
-      .map((s) => String(s.source).trim());
+      .map((s) => ({
+        country: String(s.country || "").trim(),
+        source: String(s.source).trim(),
+        pattern: String(s.pattern || "").trim(),
+        raw: s.raw !== false,
+      }));
+  }
+
+  function activeSources(config) {
+    return activeRows(config).map((r) => r.source);
   }
 
   // Non-empty terms, trimmed, with one pair of surrounding quotes removed
@@ -70,7 +86,8 @@
       .filter((t) => t !== "");
   }
 
-  function buildQuery(config) {
+  // Search part only: index, sources, time range and quoted terms.
+  function buildSearch(config) {
     const parts = [];
     const index = String(config.index || "").trim();
     if (index) parts.push("index=" + quote(index));
@@ -98,13 +115,64 @@
     return parts.join(" ");
   }
 
+  // spath path: bare when simple, else quoted.
+  function spathPath(p) {
+    return /^[\w.{}@-]+$/.test(p) ? p : quote(p);
+  }
+
+  /*
+   * Analysis pipeline built from the country rows: tags each event with its Country,
+   * takes the log line from _raw (raw rows) or from the JSON message field (JSON rows),
+   * orders the events and numbers them. Empty when no source is selected.
+   */
+  function buildPipeline(config) {
+    const rows = activeRows(config);
+    if (!rows.length) return "";
+    const label = (r) => r.country || r.source;
+    const test = (r) => r.pattern
+      ? "match(source," + quote(r.pattern) + ")"
+      : "like(source," + quote(r.source.replace(/\*/g, "%")) + ")";
+    const p = ["| eval Country=case(" + rows.map((r) => test(r) + ", " + quote(label(r))).join(", ") + ', true(), "Other")'];
+
+    const json = [];
+    rows.forEach((r) => { if (!r.raw && !json.includes(label(r))) json.push(label(r)); });
+    if (json.length) {
+      const isJson = json.length === 1 ? "Country=" + quote(json[0]) : "in(Country, " + json.map(quote).join(", ") + ")";
+      const msgField = String(config.jsonMessageField || "").trim() || "message";
+      const seqField = String(config.jsonSequenceField || "").trim();
+      if (seqField) p.push("| spath path=" + spathPath(seqField) + " output=LogSequence");
+      p.push("| spath path=" + spathPath(msgField) + " output=JsonMessage");
+      if (seqField) p.push("| eval LogSequence=tonumber(LogSequence)");
+      p.push("| eval Message=if(" + isJson + ", coalesce(JsonMessage, _raw), _raw)");
+      if (seqField) {
+        p.push("| eval SortSequence=if(" + isJson + ", LogSequence, null())");
+        p.push("| sort 0 _time SortSequence source _cd");
+      } else {
+        p.push("| sort 0 _time source _cd");
+      }
+    } else {
+      p.push("| eval Message=_raw");
+      p.push("| sort 0 _time source _cd");
+    }
+    p.push("| streamstats count as Sequence");
+    p.push("| table Sequence _time Country Message");
+    return p.join("\n");
+  }
+
+  // Log extract query: the search plus the analysis pipeline, one pipe per line.
+  function buildQuery(config) {
+    const search = buildSearch(config);
+    const pipe = buildPipeline(config);
+    return search && pipe ? search + "\n" + pipe : search;
+  }
+
   /*
    * URI list query: the extract query plus the URI terms (quoted like the extra
    * terms) and the pipeline appended as typed ("| " added if missing).
    * Empty when no source is selected.
    */
   function buildExtraQuery(config, termsKey, pipeKey) {
-    const base = buildQuery(Object.assign({}, config, {
+    const base = buildSearch(Object.assign({}, config, {
       terms: [].concat(config.terms || [], config[termsKey] || []),
     }));
     if (!activeSources(config).length) return "";
@@ -136,7 +204,7 @@
     return JSON.parse(JSON.stringify(obj));
   }
 
-  const api = { DEFAULT_CONFIG, quote, activeSources, activeTerms, buildQuery, buildUriQuery, buildPerfQuery, splunkTime, rangeProblem, checkUrl, clone };
+  const api = { DEFAULT_CONFIG, quote, activeRows, activeSources, activeTerms, buildSearch, buildPipeline, buildQuery, buildUriQuery, buildPerfQuery, splunkTime, rangeProblem, checkUrl, clone };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OAOZSplunk = api;
 })(typeof window !== "undefined" ? window : this);

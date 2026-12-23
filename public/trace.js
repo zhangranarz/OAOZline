@@ -27,25 +27,43 @@
     return { ts: m[1], thread: m[2], level: m[3], app: m[4], traceId: m[5], spanId: m[6], logger: m[7], message: m[8] };
   }
 
+  const first = (v) => (Array.isArray(v) ? v[0] : v);
+
+  // A line without the usual prefix (e.g. the message of a JSON log) still counts when it
+  // is a RequestLogging message; it is grouped by country instead of trace/span id.
+  function parseBare(text, country) {
+    const msg = String(text).trim();
+    if (!MARK_RE.test(msg) && !FIELD_RE.test(msg) && !BODY_RE.test(msg)) return null;
+    return { ts: "", thread: "", level: "", app: country || "", traceId: "", spanId: country || "", logger: "", message: msg };
+  }
+
   /*
-   * events: [{ _raw, _time }] in any order (Splunk returns newest first).
-   * Returns { calls, lines, unmatched }.
+   * events: [{ _raw, _time }] in any order (Splunk returns newest first), or the rows of the
+   * analysis query: [{ Sequence, _time, Country, Message }] (Message used instead of _raw,
+   * and Sequence gives the order). Returns { calls, lines, unmatched }.
    */
   function parseEvents(events) {
     const lines = [];
     (events || []).forEach((ev, evIndex) => {
-      const raw = ev && ev._raw != null ? (Array.isArray(ev._raw) ? ev._raw.join("\n") : String(ev._raw)) : "";
-      const t = ev && ev._time ? Date.parse(Array.isArray(ev._time) ? ev._time[0] : ev._time) : NaN;
+      if (!ev) return;
+      const src = ev.Message != null ? ev.Message : ev._raw;
+      const raw = src != null ? (Array.isArray(src) ? src.join("\n") : String(src)) : "";
+      const t = ev._time ? Date.parse(first(ev._time)) : NaN;
+      const seqText = String(first(ev.Sequence) == null ? "" : first(ev.Sequence)).trim();
+      const seq = seqText !== "" && isFinite(seqText) ? Number(seqText) : NaN;
+      const country = String(first(ev.Country) || "");
       raw.split(/\r?\n/).forEach((text, lineIndex) => {
         if (!text.trim()) return;
-        lines.push({ text, time: t, evIndex, lineIndex, parsed: parseLine(text) });
+        lines.push({ text, time: t, seq, evIndex, lineIndex, parsed: parseLine(text) || parseBare(text, country) });
       });
     });
 
-    // Oldest first. Lines inside one event keep their order; between events sort by
-    // event time, then the log's own timestamp text, then reverse Splunk order.
+    // Oldest first. Lines inside one event keep their order; between events use Sequence
+    // when both have one, else event time, then the log's own timestamp text, then
+    // reverse Splunk order.
     lines.sort((a, b) => {
       if (a.evIndex === b.evIndex) return a.lineIndex - b.lineIndex;
+      if (!isNaN(a.seq) && !isNaN(b.seq)) return a.seq - b.seq;
       const ta = isNaN(a.time) ? 0 : a.time;
       const tb = isNaN(b.time) ? 0 : b.time;
       if (ta !== tb) return ta - tb;
