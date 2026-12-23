@@ -530,4 +530,12 @@ assert.deepStrictEqual(oj.calls[0].lineSeq, [1, 2, 5, 6, 7, 8, 9]);
 assert.strictEqual(oj.calls[0].ref.seqLast, 9);
 assert.strictEqual(oj.calls[1].status, "200 OK");
 
+// "<URL> -New Response body : {...}_": text before, "body" before the colon, junk after the JSON.
+const nb = T.parseEvents([{ Sequence: "1", Country: "TH", Message: TAG + "https://api.example.test/get -New Response body : {\"traceId\":\"t1\",\"spanId\":\"s1\"}_" }]);
+assert.strictEqual(nb.unmatched, 0);
+assert.strictEqual(nb.calls[0].response.body, "{\"traceId\":\"t1\",\"spanId\":\"s1\"}");
+assert.strictEqual(nb.calls[0].uri, "");
+// A plain "Response body:" line keeps its text as logged.
+assert.strictEqual(T.parseEvents([{ Message: "Response body: {\"a\":1}_" }]).calls[0].response.body, "{\"a\":1}_");
+
 console.log("trace.test.js: all passed");

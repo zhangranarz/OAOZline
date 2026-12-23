@@ -23,13 +23,18 @@
   // Tags some loggers put before the message, e.g. "[AUDIT ok guest] Request body: {...}".
   const TAGS_RE = /^(?:\[[^\]]*\]\s*)+/;
   const core = (msg) => String(msg).trim().replace(TAGS_RE, "");
-  // Free-text body lines with a JSON value, e.g. "notify client Response: {...}".
-  const NAMED_BODY_RE = /^(.*?)\b(Request|Requst|Response)\s*:\s*([[{].*)$/i;
+  // Free-text body lines with a JSON value, e.g. "notify client Response: {...}" or
+  // "https://host/path -New Response body : {...}".
+  const NAMED_BODY_RE = /^(.*?)\b(Request|Requst|Response)(?:\s*body)?\s*:\s*([[{].*)$/i;
   // Returns { part, body } for a body line, else null.
   function bodyOf(msg) {
     const m = BODY_RE.exec(msg) || NAMED_BODY_RE.exec(msg);
     if (!m) return null;
-    return { part: m[m.length - 2].toLowerCase() === "response" ? "response" : "request", body: m[m.length - 1], named: m.length === 4 };
+    const named = m.length === 4;
+    // Free-text lines may have text after the JSON (e.g. "{...}_"): keep it up to the last } or ].
+    let body = m[m.length - 1];
+    if (named) body = body.replace(/([}\]])[^}\]]*$/, "$1");
+    return { part: m[m.length - 2].toLowerCase() === "response" ? "response" : "request", body, named };
   }
 
   function parseLine(text) {
