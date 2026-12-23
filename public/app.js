@@ -589,7 +589,7 @@ function renderPerf(show) {
   });
 }
 
-function renderUriList(calls, show) {
+function renderUriList(calls, show, mappedIn) {
   const box = $("uri-list-box");
   const body = $("uri-list-body");
   body.textContent = "";
@@ -605,7 +605,7 @@ function renderUriList(calls, show) {
     return;
   }
   const items = uriItems(lastUri.data);
-  const mapped = T.mapUris(items, calls);
+  const mapped = mappedIn || T.mapUris(items, calls);
   const timeText = new Map(items.map((it) => [it.time + "|" + String(it.uri || "").trim(), it.timeText]));
   const found = mapped.filter((m) => m.call !== -1).length;
   const nInferred = mapped.filter((m) => m.inferred).length;
@@ -637,9 +637,11 @@ function renderUriList(calls, show) {
       if (m.inferred) {
         // The log starts or ends mid-call, so the call has no URI line of its own.
         c.inferredUri = m.uri;
-        cell.appendChild(el("div", "hint", m.inferred === "request"
-          ? "inferred: Request body before the first request begin"
-          : "inferred: Response after the last response end"));
+        cell.appendChild(el("div", "hint", {
+          request: "inferred: Request body before the first request begin",
+          response: "inferred: Response after the last response end",
+          "request+response": "inferred: Request body before the first request begin + Response after the last response end",
+        }[m.inferred] || "inferred"));
       }
     }
     tr.appendChild(cell);
@@ -854,6 +856,13 @@ function renderAnalysis(data, show) {
   const list = $("api-calls");
   list.textContent = "";
   const r = T.parseEvents(data.results || []);
+  // Map the URI List first: a Response at the end of the extract may join the first URI's call.
+  let mapped = null;
+  if (lastUri && !lastUri.error) {
+    const j = T.joinCalls(r.calls, T.mapUris(uriItems(lastUri.data), r.calls), r.issues);
+    r.calls = j.calls;
+    mapped = j.mapped;
+  }
   $("api-empty").hidden = r.calls.length > 0;
   if (!r.calls.length) {
     $("api-empty").textContent = "No API calls (RequestLogging request/response lines) found in " +
@@ -873,7 +882,7 @@ function renderAnalysis(data, show) {
   renderSessions(r.calls, show);
   renderIssues(r.issues);
   renderPerf(show);
-  renderUriList(r.calls, show);
+  renderUriList(r.calls, show, mapped);
 
   r.calls.forEach((c, i) => {
     const d = el("details", "api-call");
@@ -885,11 +894,13 @@ function renderAnalysis(data, show) {
     s.appendChild(el("span", "api-uri", show(c.uri) || (c.inferredUri ? show(c.inferredUri) : "(no URI logged)")));
     if (!c.uri && c.inferredUri) {
       const tag = el("span", "pill incomplete", "URI from URI List");
-      tag.title = "Not in the extract: the log starts mid-call, so this URI is taken from the URI List";
+      tag.title = c.joined
+        ? "Not in the extract: the Request body is at the start of the log and the Response at the end, so this URI is taken from the URI List"
+        : "Not in the extract: the log starts or ends mid-call, so this URI is taken from the URI List";
       s.appendChild(tag);
     }
     const sc = T.statusClass(c.status);
-    s.appendChild(el("span", "pill " + (sc ? "s" + sc : "incomplete"), c.status || (c.complete.response ? "no status" : "no response")));
+    s.appendChild(el("span", "pill " + (sc ? "s" + sc : "incomplete"), c.status || (c.complete.response || String(c.response.body || "").trim() ? "no status" : "no response")));
     if (c.issues.length) {
       const e = c.issues.filter((x) => x.level !== "WARN").length, w = c.issues.length - e;
       const badge = el("span", "pill " + (e ? "lvl-error" : "lvl-warn"),

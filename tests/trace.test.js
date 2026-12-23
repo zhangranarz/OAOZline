@@ -449,4 +449,47 @@ assert.deepStrictEqual(nm.map((x) => [x.uri, x.call, x.inferred]),
   [["https://api.example.test/one", 0, ""], ["https://api.example.test/two", 1, "response"]]);
 assert.strictEqual(T.parseEvents([{ _raw: SP + "update Request: [1,2]" }]).calls[0].request.body, "[1,2]");
 
+// Only the first URI is missing: its Request body is at the start and its Response at the end.
+// The two are joined into one call instead of an extra "(no URI)" entry.
+const joinRows = [
+  TAG + "Request body: {\"id\":\"first\"}",
+  "==========request end==========",
+  "WARN line for the first call",
+  "==========request begin==========",
+  "URI : https://api.example.test/two",
+  "Request body: {\"id\":\"two\"}",
+  "==========response begin==========",
+  "Status code : 200 OK",
+  "==========response end==========",
+  TAG + "notify client Response: {\"clientRef\":\"first\"}",
+].map((m, i) => ({ Sequence: String(i + 1), _time: "2026-03-10T10:00:0" + i + ".000+08:00", Country: "TH", Message: m }));
+const jr = T.parseEvents(joinRows);
+assert.strictEqual(jr.calls.length, 3);
+const jt = (s) => Date.parse("2026-03-10T10:00:0" + s + ".000+08:00");
+const jItems = [{ time: jt(4), uri: "https://api.example.test/two" }, { time: jt(0), uri: "https://api.example.test/first" }];
+const jm = T.mapUris(jItems, jr.calls);
+assert.deepStrictEqual(jm.map((x) => [x.call, x.inferred, x.join]), [[0, "request", 2], [1, "", undefined]]);
+const jj = T.joinCalls(jr.calls, jm, jr.issues);
+assert.strictEqual(jj.calls.length, 2);
+assert.deepStrictEqual(jj.mapped.map((x) => [x.call, x.inferred]), [[0, "request+response"], [1, ""]]);
+const first = jj.calls[0];
+assert.strictEqual(first.joined, true);
+assert.strictEqual(first.request.body, "{\"id\":\"first\"}");
+assert.strictEqual(first.response.body, "{\"clientRef\":\"first\"}");
+assert.strictEqual(first.lines.length, 3);
+assert.strictEqual(first.ref.seqFirst, 1);
+assert.strictEqual(first.ref.seqLast, 10);
+assert.strictEqual(first.durationMs, 9000);
+assert.strictEqual(jj.calls[1].uri, "https://api.example.test/two");
+// No URI List entry joins anything; joinCalls then changes nothing.
+const none = T.joinCalls(jr.calls, T.mapUris([], jr.calls), jr.issues);
+assert.strictEqual(none.calls.length, 3);
+// When the newest URI is missing too, it gets the Response (no join).
+const jm2 = T.mapUris([{ time: jt(9), uri: "https://api.example.test/late" }].concat(jItems), jr.calls);
+assert.deepStrictEqual(jm2.map((x) => [x.call, x.inferred, x.join]), [[0, "request", undefined], [1, "", undefined], [2, "response", undefined]]);
+assert.strictEqual(T.joinCalls(jr.calls, jm2, jr.issues).calls.length, 3);
+// The end call is not joined when it has a Request of its own.
+const withReq = jr.calls.map((c, i) => (i === 2 ? Object.assign({}, c, { method: "POST" }) : c));
+assert.strictEqual(T.mapUris(jItems, withReq)[0].join, undefined);
+
 console.log("trace.test.js: all passed");

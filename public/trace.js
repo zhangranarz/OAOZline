@@ -320,8 +320,9 @@
    * whose URI line is missing. When the first (oldest) URI finds no call, it is mapped to the
    * first such call (Request body, no URI, before the first "request begin"); inferred: "request".
    * The extract may also end mid-call: Response lines after the last "response end" with no
-   * URI. The newest URI (else the oldest, if still unmatched) is mapped to the last such call;
-   * inferred: "response".
+   * URI. If the newest URI is unmatched too, it is mapped to the last such call; inferred:
+   * "response". If only the first URI was missing (mapped by its Request body), the row gets
+   * join: <that call> instead, and joinCalls puts the Response into the first URI's call.
    */
   function mapUris(items, calls) {
     const norm = (u) => String(u || "").trim();
@@ -360,22 +361,70 @@
       }
     }
 
-    // End of the extract: the newest URI (else the oldest, if still unmatched) -> the last
-    // call with a Response (status or body) and no URI logged after the last "response end".
-    const target = out.length && out[out.length - 1].call === -1 ? out[out.length - 1]
-      : out.length && out[0].call === -1 ? out[0] : null;
-    if (target) {
-      let lastEnded = -1;
-      list.forEach((c, ci) => { if (c.complete.response) lastEnded = ci; });
-      for (let ci = list.length - 1; ci > lastEnded; ci--) {
-        const c = list[ci];
-        if (used.has(ci) || norm(c.uri)) continue;
-        if (!String(c.status || "").trim() && !String(c.response.body || "").trim()) continue;
-        take(target, ci, "response");
-        break;
+    // End of the extract: the last call with a Response (status or body) and no URI logged
+    // after the last "response end".
+    let endCall = -1;
+    let lastEnded = -1;
+    list.forEach((c, ci) => { if (c.complete.response) lastEnded = ci; });
+    for (let ci = list.length - 1; ci > lastEnded; ci--) {
+      const c = list[ci];
+      if (used.has(ci) || norm(c.uri)) continue;
+      if (!String(c.status || "").trim() && !String(c.response.body || "").trim()) continue;
+      endCall = ci;
+      break;
+    }
+    if (endCall !== -1) {
+      const last = out.length ? out[out.length - 1] : null;
+      const startRow = out.length && out[0].inferred === "request" ? out[0] : null;
+      if (last && last.call === -1) {
+        // Another URI is still missing too: the newest one gets that Response.
+        take(last, endCall, "response");
+      } else if (startRow) {
+        // Only the first URI was missing: its Request is at the start of the extract and its
+        // Response at the end. Join them into one call (see joinCalls) when that fits.
+        const a = list[startRow.call], b = list[endCall];
+        const aHasResponse = String(a.status || "").trim() || String(a.response.body || "").trim();
+        const bHasRequest = String(b.request.body || "").trim() || norm(b.method);
+        if (!aHasResponse && !bHasRequest) { startRow.join = endCall; used.add(endCall); }
       }
     }
     return out;
+  }
+
+  /*
+   * Applies the joins mapUris found: the Response call at the end of the extract is moved
+   * into the Request call at the start, so the first URI has one call with both sides.
+   * Returns { calls, mapped } with indexes updated; issues (from parseEvents) are updated too.
+   */
+  function joinCalls(calls, mapped, issues) {
+    // Only the first URI can have a join.
+    const m = (mapped || []).find((x) => x.join != null && x.call !== -1);
+    if (!m) return { calls, mapped };
+    const ai = m.call, bi = m.join;
+    const a = calls[ai], b = calls[bi];
+    const ref = Object.assign({}, a.ref);
+    ref.seqFirst = a.ref.seqFirst != null ? a.ref.seqFirst : b.ref.seqFirst;
+    ref.seqLast = b.ref.seqLast != null ? b.ref.seqLast : a.ref.seqLast;
+    ref.timeFirst = a.ref.timeFirst || b.ref.timeFirst;
+    ref.timeLast = b.ref.timeLast || a.ref.timeLast;
+    for (const k of ["countries", "sessionIds", "spanIds", "hosts", "sources"]) {
+      ref[k] = a.ref[k].concat(b.ref[k].filter((v) => !a.ref[k].includes(v)));
+    }
+    const endTime = !isNaN(b.endTime) ? b.endTime : a.endTime;
+    const joined = Object.assign({}, a, {
+      status: b.status, statusText: b.statusText, response: b.response,
+      complete: { request: a.complete.request, response: b.complete.response },
+      lines: a.lines.concat(b.lines), lineSeq: a.lineSeq.concat(b.lineSeq),
+      issues: a.issues.concat(b.issues), endTime, ref, joined: true,
+      durationMs: !isNaN(a.startTime) && !isNaN(endTime) ? endTime - a.startTime : null,
+    });
+    // New indexes: the end call is removed; whatever pointed at it now points at the joined call.
+    const index = (i) => (i === -1 ? -1 : i === bi ? (ai < bi ? ai : ai - 1) : i > bi ? i - 1 : i);
+    for (const x of mapped) { x.call = index(x.call); delete x.join; }
+    m.inferred = "request+response";
+    for (const x of issues || []) x.call = index(x.call);
+    const out = calls.map((c, i) => (i === ai ? joined : c)).filter((_, i) => i !== bi);
+    return { calls: out, mapped };
   }
 
   // "200 OK" -> "2xx" etc., for colouring and counts.
@@ -423,7 +472,7 @@
     return null;
   }
 
-  const api = { parseLine, parseEvents, normLevel, formatBody, mapUris, statusClass, perfRows, perfStats, epochMs };
+  const api = { parseLine, parseEvents, normLevel, formatBody, mapUris, joinCalls, statusClass, perfRows, perfStats, epochMs };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OAOZTrace = api;
 })(typeof window !== "undefined" ? window : this);
