@@ -326,4 +326,78 @@ assert.strictEqual(T.normLevel("warning"), "WARN");
 assert.strictEqual(T.normLevel("Severe"), "ERROR");
 assert.strictEqual(T.normLevel("debug"), "");
 
+// First URI not in the extract: mapped to the Request body logged before the first
+// "request begin" (the log started mid-call, so its URI line is missing).
+const MP = (ms) => "10/03/26." + ms + " [Default] info [DemoApp] [trace-mid] [span-mid] c.e.RequestLogging - ";
+const MP2 = (ms) => "10/03/26." + ms + " [Default] info [DemoApp] [trace-mid] [span-two] c.e.RequestLogging - ";
+const midRows = [
+  MP(101) + 'Requst body:{"step":1}',
+  MP(102) + "==========request end==========",
+  MP(103) + "==========response begin==========",
+  MP(104) + "Status code : 200 OK",
+  MP(105) + "==========response end==========",
+  MP2(201) + "==========request begin==========",
+  MP2(202) + "URI : https://api.example.test/second",
+  MP2(203) + "==========request end==========",
+].map((m, i) => ({ Sequence: String(i + 1), _time: "2026-03-10T10:00:00." + (101 + i) + "+08:00", Message: m }));
+const mid = T.parseEvents(midRows).calls;
+assert.strictEqual(mid.length, 2);
+assert.deepStrictEqual([mid[0].begun, mid[0].uri, mid[0].request.body, mid[0].status], [false, "", '{"step":1}', "200 OK"]);
+assert.strictEqual(mid[1].begun, true);
+const midMap = T.mapUris([
+  { time: Date.parse("2026-03-10T10:00:00.106+08:00"), uri: "https://api.example.test/second" },
+  { time: Date.parse("2026-03-10T10:00:00.100+08:00"), uri: "https://api.example.test/first" },
+], mid);
+assert.deepStrictEqual(midMap.map((m) => [m.uri, m.call, m.inferred]), [
+  ["https://api.example.test/first", 0, "request"],
+  ["https://api.example.test/second", 1, ""],
+]);
+// Only the first URI is inferred, and only onto a call with a Request body before the first begin.
+const noBody = mid.map((c, i) => (i === 0 ? Object.assign({}, c, { request: { headers: "", body: "" } }) : c));
+assert.strictEqual(T.mapUris([{ time: 1, uri: "https://api.example.test/first" }], noBody)[0].call, -1);
+
+// Newest URI not in the extract: mapped to the Response logged after the last
+// "response end" (the log ends mid-call, so that call has no URI line).
+const EP = (ms, span) => "10/03/26." + ms + " [Default] info [DemoApp] [trace-end] [" + span + "] c.e.RequestLogging - ";
+const endLines = [
+  [EP(301, "s1") + "==========request begin=========="],
+  [EP(302, "s1") + "URI : https://api.example.test/one"],
+  [EP(303, "s1") + "==========request end=========="],
+  [EP(304, "s1") + "==========response begin=========="],
+  [EP(305, "s1") + "Status code : 200 OK"],
+  [EP(306, "s1") + "==========response end=========="],
+  [EP(307, "s2") + "==========response begin=========="],
+  [EP(308, "s2") + "Status code : 502 Bad Gateway"],
+  [EP(309, "s2") + 'Response body:{"error":"upstream"}'],
+];
+const endRows = endLines.map(([m], i) => ({ Sequence: String(i + 1), _time: "2026-03-10T10:00:00." + (301 + i) + "+08:00", Message: m }));
+const endCalls = T.parseEvents(endRows).calls;
+assert.strictEqual(endCalls.length, 2);
+assert.deepStrictEqual([endCalls[1].uri, endCalls[1].status, endCalls[1].complete.response], ["", "502 Bad Gateway", false]);
+const t = (ms) => Date.parse("2026-03-10T10:00:00." + ms + "+08:00");
+assert.deepStrictEqual(T.mapUris([
+  { time: t(308), uri: "https://api.example.test/two" },
+  { time: t(301), uri: "https://api.example.test/one" },
+], endCalls).map((m) => [m.uri, m.call, m.inferred]), [
+  ["https://api.example.test/one", 0, ""],
+  ["https://api.example.test/two", 1, "response"],
+]);
+// Only one URI in the list and it is not in the extract: tried at the end too.
+assert.deepStrictEqual(T.mapUris([{ time: t(308), uri: "https://api.example.test/two" }], [endCalls[1]])
+  .map((m) => [m.call, m.inferred]), [[0, "response"]]);
+// Both edges at once: oldest -> leading Request body, newest -> trailing Response.
+const both = mid.slice(0, 1).concat(endCalls);
+assert.deepStrictEqual(T.mapUris([
+  { time: t(309), uri: "https://api.example.test/two" },
+  { time: t(301), uri: "https://api.example.test/one" },
+  { time: t(100), uri: "https://api.example.test/first" },
+], both).map((m) => [m.uri, m.call, m.inferred]), [
+  ["https://api.example.test/first", 0, "request"],
+  ["https://api.example.test/one", 1, ""],
+  ["https://api.example.test/two", 2, "response"],
+]);
+// A call that has no Response at all is not used at the end.
+const noResp = [endCalls[0], Object.assign({}, endCalls[1], { status: "", response: { headers: "", body: "" } })];
+assert.strictEqual(T.mapUris([{ time: t(301), uri: "https://api.example.test/one" }, { time: t(308), uri: "https://api.example.test/x" }], noResp)[1].call, -1);
+
 console.log("trace.test.js: all passed");

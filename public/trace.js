@@ -94,7 +94,7 @@
         traceId: p.traceId, spanId: p.spanId, app: p.app, startTs: p.ts, startTime: line.time,
         endTime: line.time, uri: "", method: "", status: "", statusText: "",
         request: { headers: "", body: "" }, response: { headers: "", body: "" },
-        phase: "request", complete: { request: false, response: false }, lines: [], lineSeq: [], issues: [],
+        phase: "request", complete: { request: false, response: false }, begun: false, lines: [], lineSeq: [], issues: [],
         ref: { seqFirst: null, seqLast: null, timeFirst: "", timeLast: "", countries: [], sessionIds: [], spanIds: [], hosts: [], sources: [] },
       };
       calls.push(call);
@@ -136,6 +136,7 @@
         const begin = mark[2].toLowerCase() === "begin";
         if (begin && part === "request") {
           call = open[key] = newCall(p, line);
+          call.begun = true; // started with "request begin" (not mid-call)
         } else if (begin && part === "response") {
           if (!call || call.phase === "response") call = open[key] = newCall(p, line);
           call.phase = "response";
@@ -301,7 +302,15 @@
    * items: [{ time (ms, may be NaN), uri }]; calls: from parseEvents.
    * Each call is used once; a row takes the unused call with the same URI whose
    * start time is closest (or the first unused one when times are unknown).
-   * Returns rows oldest first: [{ time, uri, call }] where call is a calls index or -1.
+   * Returns rows oldest first: [{ time, uri, call, inferred }] where call is a calls index or -1
+   * and inferred is "" (matched by URI), "request" or "response" (see below).
+   *
+   * The extract may start mid-call: a Request body logged before the first "request begin",
+   * whose URI line is missing. When the first (oldest) URI finds no call, it is mapped to the
+   * first such call (Request body, no URI, before the first "request begin"); inferred: "request".
+   * The extract may also end mid-call: Response lines after the last "response end" with no
+   * URI. The newest URI (else the oldest, if still unmatched) is mapped to the last such call;
+   * inferred: "response".
    */
   function mapUris(items, calls) {
     const norm = (u) => String(u || "").trim();
@@ -313,7 +322,7 @@
         return ta !== tb ? ta - tb : b.i - a.i; // Splunk lists newest first
       });
     const used = new Set();
-    return rows.map((r) => {
+    const out = rows.map((r) => {
       let best = -1;
       let bestGap = Infinity;
       (calls || []).forEach((c, ci) => {
@@ -322,8 +331,40 @@
         if (gap < bestGap) { bestGap = gap; best = ci; }
       });
       if (best !== -1) used.add(best);
-      return { time: r.time, uri: r.uri, call: best };
+      return { time: r.time, uri: r.uri, call: best, inferred: "" };
     });
+    const list = calls || [];
+    const take = (row, ci, how) => { row.call = ci; row.inferred = how; used.add(ci); };
+
+    // Start of the extract: the oldest URI -> the first call with a Request body and no URI
+    // logged before the first "request begin".
+    if (out.length && out[0].call === -1) {
+      const firstBegun = list.findIndex((c) => c.begun);
+      const end = firstBegun === -1 ? list.length : firstBegun;
+      for (let ci = 0; ci < end; ci++) {
+        const c = list[ci];
+        if (used.has(ci) || norm(c.uri) || !String(c.request.body || "").trim()) continue;
+        take(out[0], ci, "request");
+        break;
+      }
+    }
+
+    // End of the extract: the newest URI (else the oldest, if still unmatched) -> the last
+    // call with a Response (status or body) and no URI logged after the last "response end".
+    const target = out.length && out[out.length - 1].call === -1 ? out[out.length - 1]
+      : out.length && out[0].call === -1 ? out[0] : null;
+    if (target) {
+      let lastEnded = -1;
+      list.forEach((c, ci) => { if (c.complete.response) lastEnded = ci; });
+      for (let ci = list.length - 1; ci > lastEnded; ci--) {
+        const c = list[ci];
+        if (used.has(ci) || norm(c.uri)) continue;
+        if (!String(c.status || "").trim() && !String(c.response.body || "").trim()) continue;
+        take(target, ci, "response");
+        break;
+      }
+    }
+    return out;
   }
 
   // "200 OK" -> "2xx" etc., for colouring and counts.

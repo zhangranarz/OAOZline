@@ -241,6 +241,24 @@
       </section>
 
       <section class="panel" role="tabpanel" id="panel-analysis" aria-labelledby="tab-analysis" hidden>
+        <div class="card" id="issue-card" hidden>
+          <div class="card-head">
+            <h2>Errors and warnings</h2>
+            <div class="row-actions">
+              <span id="issue-info" class="hint"></span>
+              <button id="issue-toggle" class="ghost toggle" type="button" aria-expanded="false" aria-controls="issue-wrap">
+                <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                <span>Show</span>
+              </button>
+            </div>
+          </div>
+          <div class="table-wrap" id="issue-wrap" hidden>
+            <table class="results-table issue-table">
+              <thead><tr><th>#</th><th>Level</th><th>Sequence</th><th>Time</th><th>Country</th><th>Log line</th><th>API call</th></tr></thead>
+              <tbody id="issue-body"></tbody>
+            </table>
+          </div>
+        </div>
         <div class="card">
           <div class="card-head">
             <h2>API Calls</h2>
@@ -259,18 +277,6 @@
               <table class="results-table">
                 <thead><tr><th>Session Id</th><th>Country</th><th class="num">Calls</th><th class="num">OK</th><th class="num">Other</th><th class="num">Spans</th><th class="num">Errors / warnings</th><th>First</th><th>Last</th><th>Host</th></tr></thead>
                 <tbody id="session-body"></tbody>
-              </table>
-            </div>
-          </div>
-          <div id="issue-box" class="uri-list-box" hidden>
-            <div class="card-head">
-              <h3>Errors and warnings</h3>
-              <span id="issue-info" class="hint"></span>
-            </div>
-            <div class="table-wrap uri-list-wrap">
-              <table class="results-table issue-table">
-                <thead><tr><th>#</th><th>Level</th><th>Sequence</th><th>Time</th><th>Country</th><th>Log line</th><th>API call</th></tr></thead>
-                <tbody id="issue-body"></tbody>
               </table>
             </div>
           </div>

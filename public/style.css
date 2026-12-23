@@ -93,7 +93,7 @@ button.primary .icon { width: 14px; height: 14px; fill: currentColor; stroke: no
 button.toggle { display: inline-flex; align-items: center; gap: 4px; }
 button.toggle .icon { width: 14px; height: 14px; transition: transform .15s; }
 button.toggle[aria-expanded="false"] .icon { transform: rotate(-90deg); }
-#results-card.collapsed .card-head { margin-bottom: 0; }
+#results-card.collapsed .card-head, #issue-card.collapsed .card-head { margin-bottom: 0; }
 .table-wrap[hidden] { display: none; }
 .table-wrap { overflow: auto; max-height: 520px; border: 1px solid var(--border); border-radius: 6px; }
 .results-table { width: 100%; border-collapse: collapse; font-size: 13px; }

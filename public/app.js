@@ -608,8 +608,10 @@ function renderUriList(calls, show) {
   const mapped = T.mapUris(items, calls);
   const timeText = new Map(items.map((it) => [it.time + "|" + String(it.uri || "").trim(), it.timeText]));
   const found = mapped.filter((m) => m.call !== -1).length;
+  const nInferred = mapped.filter((m) => m.inferred).length;
   $("uri-list-info").textContent = mapped.length + " URI" + (mapped.length === 1 ? "" : "s") + " · " +
-    found + " matched · " + (mapped.length - found) + " not in the extract";
+    found + " matched" + (nInferred ? " (" + nInferred + " inferred)" : "") + " · " +
+    (mapped.length - found) + " not in the extract";
   if (!mapped.length) {
     const tr = el("tr");
     const td = el("td", null, "No URIs found. Check the URI search terms and the pipeline.");
@@ -632,6 +634,13 @@ function renderUriList(calls, show) {
       a.type = "button";
       a.addEventListener("click", () => openCall(m.call));
       cell.appendChild(a);
+      if (m.inferred) {
+        // The log starts or ends mid-call, so the call has no URI line of its own.
+        c.inferredUri = m.uri;
+        cell.appendChild(el("div", "hint", m.inferred === "request"
+          ? "inferred: Request body before the first request begin"
+          : "inferred: Response after the last response end"));
+      }
     }
     tr.appendChild(cell);
     body.appendChild(tr);
@@ -768,9 +777,19 @@ function issuePanel(issues) {
   return box;
 }
 
+// Errors and warnings card: hidden by default each time the page opens.
+function setIssuesOpen(open) {
+  $("issue-wrap").hidden = !open;
+  $("issue-card").classList.toggle("collapsed", !open);
+  const btn = $("issue-toggle");
+  btn.setAttribute("aria-expanded", String(open));
+  btn.querySelector("span").textContent = open ? "Hide" : "Show";
+}
+$("issue-toggle").addEventListener("click", () => setIssuesOpen($("issue-wrap").hidden));
+
 // Every ERROR / WARN line found, with the call it is tied to (or none).
 function renderIssues(issues, calls, show) {
-  const box = $("issue-box");
+  const box = $("issue-card");
   const body = $("issue-body");
   body.textContent = "";
   box.hidden = !issues.length;
@@ -873,7 +892,12 @@ function renderAnalysis(data, show) {
     const s = el("summary");
     s.appendChild(el("span", "api-num", "#" + (i + 1)));
     s.appendChild(el("span", "pill method", c.method || "?"));
-    s.appendChild(el("span", "api-uri", show(c.uri) || "(no URI logged)"));
+    s.appendChild(el("span", "api-uri", show(c.uri) || (c.inferredUri ? show(c.inferredUri) : "(no URI logged)")));
+    if (!c.uri && c.inferredUri) {
+      const tag = el("span", "pill incomplete", "URI from URI List");
+      tag.title = "Not in the extract: the log starts mid-call, so this URI is taken from the URI List";
+      s.appendChild(tag);
+    }
     const sc = T.statusClass(c.status);
     s.appendChild(el("span", "pill " + (sc ? "s" + sc : "incomplete"), c.status || (c.complete.response ? "no status" : "no response")));
     if (c.issues.length) {
