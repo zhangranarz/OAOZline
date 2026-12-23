@@ -218,6 +218,10 @@ function renderSplunkFields() {
   $("spl-from").value = splCfg.from || "";
   $("spl-json-msg").value = splCfg.jsonMessageField || "";
   $("spl-json-seq").value = splCfg.jsonSequenceField || "";
+  $("spl-json-trace").value = splCfg.jsonTraceField || "";
+  $("spl-json-span").value = splCfg.jsonSpanField || "";
+  $("spl-raw-app").value = splCfg.rawApp || "";
+  $("spl-json-level").value = splCfg.jsonLevelField || "";
   $("spl-to").value = splCfg.to || "";
   $("uri-enabled").checked = splCfg.uriEnabled !== false;
   $("uri-pipeline").value = splCfg.uriPipeline || "";
@@ -291,6 +295,10 @@ $("spl-earliest").addEventListener("change", (e) => { splCfg.earliest = e.target
 $("spl-from").addEventListener("input", (e) => { splCfg.from = e.target.value; onSplunkChange(); });
 $("spl-json-msg").addEventListener("input", (e) => { splCfg.jsonMessageField = e.target.value; onSplunkChange(); });
 $("spl-json-seq").addEventListener("input", (e) => { splCfg.jsonSequenceField = e.target.value; onSplunkChange(); });
+$("spl-json-trace").addEventListener("input", (e) => { splCfg.jsonTraceField = e.target.value; onSplunkChange(); });
+$("spl-json-span").addEventListener("input", (e) => { splCfg.jsonSpanField = e.target.value; onSplunkChange(); });
+$("spl-raw-app").addEventListener("input", (e) => { splCfg.rawApp = e.target.value; onSplunkChange(); });
+$("spl-json-level").addEventListener("input", (e) => { splCfg.jsonLevelField = e.target.value; onSplunkChange(); });
 $("spl-to").addEventListener("input", (e) => { splCfg.to = e.target.value; onSplunkChange(); });
 $("term-add").addEventListener("click", () => addTerm("terms"));
 $("uri-term-add").addEventListener("click", () => addTerm("uriTerms"));
@@ -488,8 +496,8 @@ async function runInSplunk() {
   }
 }
 
-const PREFERRED_COLS = ["Sequence", "_time", "Country", "host", "source", "sourcetype", "Message", "_raw"];
-const MAX_COLS = 8;
+const PREFERRED_COLS = ["Sequence", "_time", "Country", "Level", "SessionId", "SpanId", "host", "source", "sourcetype", "Message", "_raw"];
+const MAX_COLS = 10;
 
 function pickColumns(fields) {
   const cols = PREFERRED_COLS.filter((f) => fields.includes(f));
@@ -656,6 +664,7 @@ function renderResults(data, secs) {
       td.textContent = show(Array.isArray(v) ? v.join("\n") : v == null ? "" : String(v));
       if (c === "_raw" || c === "Message") td.className = "raw";
       else if (c === "_time") td.className = "time";
+      else if (c === "Level") td.className = "lvl lvl-" + String(T.normLevel(v) || "").toLowerCase();
       r.appendChild(td);
     }
     body.appendChild(r);
@@ -712,6 +721,126 @@ function apiSide(title, part, show) {
   return box;
 }
 
+// "2026-03-10T10:00:01.123+08:00" -> "10:00:01.123"; anything else as is.
+function shortTime(t) {
+  const m = /T(\d{2}:\d{2}:\d{2}(?:\.\d+)?)/.exec(String(t || ""));
+  return m ? m[1] : String(t || "");
+}
+const baseName = (p) => String(p || "").split("/").pop();
+
+// Reference columns for one call (the call itself is rebuilt from Message only).
+function refPanel(c, show) {
+  const r = c.ref;
+  const box = el("dl", "api-ref");
+  const add = (label, value, title) => {
+    if (!value) return;
+    box.appendChild(el("dt", null, label));
+    const dd = el("dd", null, value);
+    if (title) dd.title = title;
+    box.appendChild(dd);
+  };
+  add("Country", r.countries.join(", "));
+  add("Session Id", show(r.sessionIds.join(", ")));
+  add("Span Id", show(r.spanIds.join(", ")));
+  add("Sequence", r.seqFirst == null ? "" : r.seqFirst === r.seqLast ? "#" + r.seqFirst : "#" + r.seqFirst + " – #" + r.seqLast);
+  add("Time", !r.timeFirst ? "" : r.timeFirst === r.timeLast ? r.timeFirst : r.timeFirst + " → " + shortTime(r.timeLast));
+  add("Host", show(r.hosts.join(", ")));
+  add("Source file", show(r.sources.map(baseName).join(", ")), show(r.sources.join("\n")));
+  return box;
+}
+
+const WHERE_TEXT = { inside: "inside the call", before: "before the call", after: "after the call" };
+const MATCH_TEXT = { span: "same span", session: "same session", country: "same country" };
+const issueHow = (x) => [MATCH_TEXT[x.match], WHERE_TEXT[x.where]].filter(Boolean).join(", ");
+const issueSeq = (x) => (x.seq != null ? "#" + x.seq : "");
+
+// The ERROR / WARN lines tied to one call. Log lines may carry data, so they are always masked.
+function issuePanel(issues) {
+  const box = el("div", "api-issues");
+  box.appendChild(el("div", "lbl", "Errors and warnings (" + issues.length + ")"));
+  for (const x of issues) {
+    const row = el("div", "issue-row");
+    row.appendChild(el("span", "pill lvl-" + x.level.toLowerCase(), x.level));
+    row.appendChild(el("span", "issue-meta", [issueSeq(x), shortTime(x.timeText), issueHow(x)].filter(Boolean).join(" · ")));
+    row.appendChild(el("pre", null, maskAlways(x.text)));
+    box.appendChild(row);
+  }
+  return box;
+}
+
+// Every ERROR / WARN line found, with the call it is tied to (or none).
+function renderIssues(issues, calls, show) {
+  const box = $("issue-box");
+  const body = $("issue-body");
+  body.textContent = "";
+  box.hidden = !issues.length;
+  if (!issues.length) return;
+  const tied = issues.filter((x) => x.call !== -1).length;
+  $("issue-info").textContent = issues.length + " line" + (issues.length === 1 ? "" : "s") + " · " +
+    tied + " tied to a call · " + (issues.length - tied) + " not";
+  issues.forEach((x, i) => {
+    const tr = el("tr");
+    tr.appendChild(el("td", null, String(i + 1)));
+    tr.appendChild(el("td", "lvl lvl-" + x.level.toLowerCase(), x.level));
+    tr.appendChild(el("td", null, issueSeq(x)));
+    tr.appendChild(el("td", "time", x.timeText));
+    tr.appendChild(el("td", null, x.country));
+    tr.appendChild(el("td", "raw", maskAlways(x.text)));
+    const cell = el("td");
+    if (x.call === -1) {
+      cell.appendChild(el("span", "uri-missing", x.sessionId ? "no call in this session" : "no call found"));
+    } else {
+      const c = calls[x.call];
+      const a = el("button", "uri-link", "#" + (x.call + 1) + " " + (c.method || "") + " · " + (show(c.uri) || "(no URI)"));
+      a.type = "button";
+      a.title = issueHow(x);
+      a.addEventListener("click", () => openCall(x.call));
+      cell.appendChild(a);
+      cell.appendChild(el("div", "hint", issueHow(x)));
+    }
+    tr.appendChild(cell);
+    body.appendChild(tr);
+  });
+}
+
+// One row per Session Id (or Country when no id): calls, OK/other, spans, time range, hosts.
+function renderSessions(calls, show) {
+  const box = $("session-box");
+  const body = $("session-body");
+  body.textContent = "";
+  const groups = new Map();
+  for (const c of calls) {
+    const id = c.ref.sessionIds[0] || c.traceId || "";
+    const key = id || "(no id) " + c.ref.countries.join("/");
+    if (!groups.has(key)) groups.set(key, { id, countries: [], calls: 0, ok: 0, spans: new Set(), issues: 0, first: "", last: "", hosts: [] });
+    const g = groups.get(key);
+    g.calls++;
+    if (T.statusClass(c.status) === "2xx") g.ok++;
+    c.ref.countries.forEach((x) => { if (!g.countries.includes(x)) g.countries.push(x); });
+    c.ref.spanIds.forEach((x) => g.spans.add(x));
+    g.issues += c.issues.length;
+    c.ref.hosts.forEach((x) => { if (!g.hosts.includes(x)) g.hosts.push(x); });
+    if (c.ref.timeFirst && (!g.first || c.ref.timeFirst < g.first)) g.first = c.ref.timeFirst;
+    if (c.ref.timeLast && (!g.last || c.ref.timeLast > g.last)) g.last = c.ref.timeLast;
+  }
+  box.hidden = !calls.length;
+  $("session-info").textContent = groups.size + " session" + (groups.size === 1 ? "" : "s");
+  for (const g of groups.values()) {
+    const tr = el("tr");
+    tr.appendChild(el("td", "mono", show(g.id) || "(no id)"));
+    tr.appendChild(el("td", null, g.countries.join(", ")));
+    tr.appendChild(el("td", "num", String(g.calls)));
+    tr.appendChild(el("td", "num", String(g.ok)));
+    tr.appendChild(el("td", "num", String(g.calls - g.ok)));
+    tr.appendChild(el("td", "num", String(g.spans.size)));
+    tr.appendChild(el("td", "num" + (g.issues ? " lvl-error" : ""), String(g.issues)));
+    tr.appendChild(el("td", "time", g.first));
+    tr.appendChild(el("td", "time", g.last));
+    tr.appendChild(el("td", null, show(g.hosts.join(", "))));
+    body.appendChild(tr);
+  }
+}
+
 function renderAnalysis(data, show) {
   const list = $("api-calls");
   list.textContent = "";
@@ -726,6 +855,14 @@ function renderAnalysis(data, show) {
   $("api-info").textContent = r.calls.length
     ? r.calls.length + " call" + (r.calls.length === 1 ? "" : "s") + " · " + ok + " OK · " + (r.calls.length - ok) + " other"
     : "";
+  const nErr = r.issues.filter((x) => x.level !== "WARN").length;
+  const nWarn = r.issues.length - nErr;
+  if (r.issues.length) {
+    $("api-info").textContent += (r.calls.length ? " · " : "") + nErr + " error" + (nErr === 1 ? "" : "s") +
+      " · " + nWarn + " warning" + (nWarn === 1 ? "" : "s");
+  }
+  renderSessions(r.calls, show);
+  renderIssues(r.issues, r.calls, show);
   renderPerf(show);
   renderUriList(r.calls, show);
 
@@ -739,10 +876,20 @@ function renderAnalysis(data, show) {
     s.appendChild(el("span", "api-uri", show(c.uri) || "(no URI logged)"));
     const sc = T.statusClass(c.status);
     s.appendChild(el("span", "pill " + (sc ? "s" + sc : "incomplete"), c.status || (c.complete.response ? "no status" : "no response")));
+    if (c.issues.length) {
+      const e = c.issues.filter((x) => x.level !== "WARN").length, w = c.issues.length - e;
+      const badge = el("span", "pill " + (e ? "lvl-error" : "lvl-warn"),
+        [e ? e + " ERROR" : "", w ? w + " WARN" : ""].filter(Boolean).join(" · "));
+      badge.title = "Error / warning lines tied to this call";
+      s.appendChild(badge);
+    }
     // 0 ms usually means Splunk's _time has no milliseconds, so leave it out.
-    const meta = [c.startTs, c.traceId, c.durationMs ? c.durationMs + " ms" : ""].filter(Boolean).join(" · ");
+    const meta = [c.ref.countries.join("/"), c.startTs || shortTime(c.ref.timeFirst),
+      c.durationMs ? c.durationMs + " ms" : ""].filter(Boolean).join(" · ");
     s.appendChild(el("span", "api-meta", show(meta)));
     d.appendChild(s);
+    d.appendChild(refPanel(c, show));
+    if (c.issues.length) d.appendChild(issuePanel(c.issues));
 
     const body = el("div", "api-body");
     body.appendChild(apiSide("Request", c.request, show));
@@ -750,9 +897,13 @@ function renderAnalysis(data, show) {
     d.appendChild(body);
 
     const lines = el("details", "api-lines");
-    lines.appendChild(el("summary", null, "Log lines (" + c.lines.length + ")"));
-    // The log lines contain the bodies too, so they are always masked as well.
-    lines.appendChild(el("pre", null, maskAlways(c.lines.join("\n"))));
+    lines.appendChild(el("summary", null, "Log lines (" + c.lines.length + ")" +
+      (c.ref.seqFirst != null ? " · Sequence " + c.ref.seqFirst + "–" + c.ref.seqLast : "")));
+    // Each line starts with its Sequence (as in Results). The lines contain the bodies too,
+    // so they are always masked as well.
+    const seqW = String(c.ref.seqLast == null ? "" : c.ref.seqLast).length;
+    const text = c.lines.map((l, k) => (c.lineSeq[k] != null ? "#" + String(c.lineSeq[k]).padEnd(seqW) + "  " : "") + l).join("\n");
+    lines.appendChild(el("pre", null, maskAlways(text)));
     d.appendChild(lines);
     list.appendChild(d);
   });

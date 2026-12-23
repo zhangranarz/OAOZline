@@ -29,6 +29,12 @@
     ],
     jsonMessageField: "message",
     jsonSequenceField: "sequence",
+    // SessionId / SpanId: from the JSON fields (JSON rows) or, for raw lines, from
+    // "[<app>] [<32 hex>] [<16 hex>]". rawApp blank = any app name.
+    jsonTraceField: "traceId",
+    jsonSpanField: "spanId",
+    rawApp: "",
+    jsonLevelField: "level", // Level of JSON rows (ERROR / WARN lines in API Analysis)
   };
 
   // Value inside a double-quoted Splunk string: escape backslash and quote.
@@ -136,6 +142,25 @@
 
     const json = [];
     rows.forEach((r) => { if (!r.raw && !json.includes(label(r))) json.push(label(r)); });
+    const traceField = String(config.jsonTraceField || "").trim();
+    const spanField = String(config.jsonSpanField || "").trim();
+    // SessionId / SpanId from the raw line; the Splunk string keeps single backslashes.
+    const app = String(config.rawApp || "").trim();
+    const appRe = app ? app.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "[^\\]]+";
+    const idRex = ("\\[" + appRe + "\\]\\s+\\[(?<RawSessionId>[a-fA-F0-9]{32})\\]\\s+\\[(?<RawSpanId>[a-fA-F0-9]{16})\\]")
+      .replace(/"/g, '\\"');
+    const levelField = String(config.jsonLevelField || "").trim();
+    const ids = (withJson) => {
+      if (withJson && traceField) p.push("| spath path=" + spathPath(traceField) + " output=JsonTraceId");
+      if (withJson && spanField) p.push("| spath path=" + spathPath(spanField) + " output=JsonSpanId");
+      p.push('| rex field=_raw "' + idRex + '"');
+      p.push("| eval SessionId=" + (withJson && traceField ? "coalesce(RawSessionId, JsonTraceId)" : "RawSessionId"));
+      p.push("| eval SpanId=" + (withJson && spanField ? "coalesce(RawSpanId, JsonSpanId)" : "RawSpanId"));
+      // Level: "<time> [<thread>] <level> [" at the start of the log line, else the JSON field.
+      if (withJson && levelField) p.push("| spath path=" + spathPath(levelField) + " output=JsonLevel");
+      p.push('| rex field=Message "^\\S+\\s+\\[[^\\]]*\\]\\s+(?<RawLevel>[A-Za-z]+)\\s+\\["');
+      p.push("| eval Level=upper(" + (withJson && levelField ? "coalesce(RawLevel, JsonLevel)" : "RawLevel") + ")");
+    };
     if (json.length) {
       const isJson = json.length === 1 ? "Country=" + quote(json[0]) : "in(Country, " + json.map(quote).join(", ") + ")";
       const msgField = String(config.jsonMessageField || "").trim() || "message";
@@ -144,6 +169,7 @@
       p.push("| spath path=" + spathPath(msgField) + " output=JsonMessage");
       if (seqField) p.push("| eval LogSequence=tonumber(LogSequence)");
       p.push("| eval Message=if(" + isJson + ", coalesce(JsonMessage, _raw), _raw)");
+      ids(true);
       if (seqField) {
         p.push("| eval SortSequence=if(" + isJson + ", LogSequence, null())");
         p.push("| sort 0 _time SortSequence source _cd");
@@ -152,10 +178,11 @@
       }
     } else {
       p.push("| eval Message=_raw");
+      ids(false);
       p.push("| sort 0 _time source _cd");
     }
     p.push("| streamstats count as Sequence");
-    p.push("| table Sequence _time Country Message");
+    p.push("| table Sequence _time Country Level SessionId SpanId host source Message");
     return p.join("\n");
   }
 

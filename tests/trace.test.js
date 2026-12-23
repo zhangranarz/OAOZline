@@ -265,4 +265,65 @@ assert.strictEqual(sr.calls[1].status, "200 OK");
 assert.strictEqual(sr.calls[1].app, "TH");
 assert.strictEqual(sr.unmatched, 1);
 
+// JSON lines with SessionId/SpanId columns: two interleaved calls stay apart.
+const T1 = "0123456789abcdef0123456789abcdef";
+const idRows = [
+  ["==========request begin==========", "aaaaaaaaaaaaaaaa"],
+  ["==========request begin==========", "bbbbbbbbbbbbbbbb"],
+  ["URI : https://api.example.test/one", "aaaaaaaaaaaaaaaa"],
+  ["URI : https://api.example.test/two", "bbbbbbbbbbbbbbbb"],
+  ["==========request end==========", "aaaaaaaaaaaaaaaa"],
+  ["==========request end==========", "bbbbbbbbbbbbbbbb"],
+].map(([m, span], i) => ({ Sequence: String(i + 1), _time: "2026-03-10T10:00:01.000+08:00", Country: "TH", SessionId: T1, SpanId: span, Message: m }));
+const ir = T.parseEvents(idRows);
+assert.deepStrictEqual(ir.calls.map((c) => [c.uri, c.traceId, c.spanId]), [
+  ["https://api.example.test/one", T1, "aaaaaaaaaaaaaaaa"],
+  ["https://api.example.test/two", T1, "bbbbbbbbbbbbbbbb"],
+]);
+
+// Reference columns per call: Sequence range, time range, country, ids, host, source.
+const refRows = idRows.map((r, i) => Object.assign({}, r, { host: "pod-host-" + (i % 2), source: "/var/th/log/pods/demo-" + (i % 2) + ".log" }));
+const rr = T.parseEvents(refRows).calls;
+assert.deepStrictEqual(rr[0].lineSeq, [1, 3, 5]);
+assert.deepStrictEqual([rr[0].ref.seqFirst, rr[0].ref.seqLast], [1, 5]);
+assert.deepStrictEqual(rr[0].ref.countries, ["TH"]);
+assert.deepStrictEqual(rr[0].ref.sessionIds, [T1]);
+assert.deepStrictEqual(rr[0].ref.spanIds, ["aaaaaaaaaaaaaaaa"]);
+assert.deepStrictEqual(rr[0].ref.hosts, ["pod-host-0"]);
+assert.deepStrictEqual(rr[0].ref.sources, ["/var/th/log/pods/demo-0.log"]);
+assert.strictEqual(rr[0].ref.timeFirst, "2026-03-10T10:00:01.000+08:00");
+// Prefixed raw lines without id columns: ids come from the log prefix.
+const sgRef = T.parseEvents(seqRows).calls[0].ref;
+assert.deepStrictEqual([sgRef.sessionIds, sgRef.spanIds, sgRef.countries], [["trace-sg"], ["span-sg"], ["SG"]]);
+
+// ERROR / WARN lines: tied to the call with the same SessionId + SpanId (inside its
+// Sequence range), else the same SessionId (nearest call), else none.
+const S2 = "fedcba9876543210fedcba9876543210";
+const issueRows = idRows.concat([
+  { Sequence: "4", Level: "ERROR", Message: "java.lang.IllegalStateException: boom" , SessionId: T1, SpanId: "aaaaaaaaaaaaaaaa" },
+  { Sequence: "20", Level: "warn", Message: "slow downstream", SessionId: T1, SpanId: "cccccccccccccccc" },
+  { Sequence: "21", Level: "ERROR", Message: "other session failed", SessionId: S2, SpanId: "dddddddddddddddd" },
+  { Sequence: "22", Level: "INFO", Message: "all good", SessionId: T1, SpanId: "aaaaaaaaaaaaaaaa" },
+  { Sequence: "23", Message: "FATAL out of memory", SessionId: T1 },
+]).map((r) => Object.assign({ _time: "2026-03-10T10:00:01.000+08:00", Country: "TH" }, r));
+const isr = T.parseEvents(issueRows);
+assert.strictEqual(isr.calls.length, 2);
+assert.deepStrictEqual(isr.issues.map((x) => [x.level, x.call, x.match, x.where]), [
+  ["ERROR", 0, "span", "inside"],
+  ["WARN", 1, "session", "after"],
+  ["ERROR", -1, "", ""],
+  ["FATAL", 1, "session", "after"],
+]);
+assert.deepStrictEqual(isr.calls[0].issues.map((x) => x.text), ["java.lang.IllegalStateException: boom"]);
+assert.strictEqual(isr.calls[1].issues.length, 2);
+// Prefixed raw line: the level comes from the prefix; lower-case "error" in the text alone is ignored.
+const rawIssue = T.parseEvents([
+  { _raw: "10/03/26.900 [Default] WARN [DemoApp] [trace-sg] [span-sg] c.e.Pool - pool nearly full" },
+  { _raw: "10/03/26.901 [Default] info [DemoApp] [trace-sg] [span-sg] c.e.Svc - no error here" },
+]).issues;
+assert.deepStrictEqual(rawIssue.map((x) => [x.level, x.sessionId, x.call]), [["WARN", "trace-sg", -1]]);
+assert.strictEqual(T.normLevel("warning"), "WARN");
+assert.strictEqual(T.normLevel("Severe"), "ERROR");
+assert.strictEqual(T.normLevel("debug"), "");
+
 console.log("trace.test.js: all passed");

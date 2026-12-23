@@ -30,11 +30,15 @@
   const first = (v) => (Array.isArray(v) ? v[0] : v);
 
   // A line without the usual prefix (e.g. the message of a JSON log) still counts when it
-  // is a RequestLogging message; it is grouped by country instead of trace/span id.
-  function parseBare(text, country) {
+  // is a RequestLogging message; it is grouped by the row's SessionId/SpanId when the
+  // query gave them, else by country.
+  function parseBare(text, country, sessionId, spanId) {
     const msg = String(text).trim();
     if (!MARK_RE.test(msg) && !FIELD_RE.test(msg) && !BODY_RE.test(msg)) return null;
-    return { ts: "", thread: "", level: "", app: country || "", traceId: "", spanId: country || "", logger: "", message: msg };
+    return {
+      ts: "", thread: "", level: "", app: country || "", logger: "", message: msg,
+      traceId: sessionId || "", spanId: sessionId || spanId ? spanId || "" : country || "",
+    };
   }
 
   /*
@@ -52,9 +56,17 @@
       const seqText = String(first(ev.Sequence) == null ? "" : first(ev.Sequence)).trim();
       const seq = seqText !== "" && isFinite(seqText) ? Number(seqText) : NaN;
       const country = String(first(ev.Country) || "");
+      const sessionId = String(first(ev.SessionId) || "").trim();
+      const spanId = String(first(ev.SpanId) || "").trim();
+      // Reference columns kept with each line (the analysis reads Message only).
+      const ref = {
+        seq, timeText: String(first(ev._time) || ""), country, sessionId, spanId,
+        host: String(first(ev.host) || "").trim(), source: String(first(ev.source) || "").trim(),
+        level: String(first(ev.Level) || "").trim(),
+      };
       raw.split(/\r?\n/).forEach((text, lineIndex) => {
         if (!text.trim()) return;
-        lines.push({ text, time: t, seq, evIndex, lineIndex, parsed: parseLine(text) || parseBare(text, country) });
+        lines.push({ text, time: t, seq, ref, evIndex, lineIndex, parsed: parseLine(text) || parseBare(text, country, sessionId, spanId) });
       });
     });
 
@@ -82,10 +94,33 @@
         traceId: p.traceId, spanId: p.spanId, app: p.app, startTs: p.ts, startTime: line.time,
         endTime: line.time, uri: "", method: "", status: "", statusText: "",
         request: { headers: "", body: "" }, response: { headers: "", body: "" },
-        phase: "request", complete: { request: false, response: false }, lines: [],
+        phase: "request", complete: { request: false, response: false }, lines: [], lineSeq: [], issues: [],
+        ref: { seqFirst: null, seqLast: null, timeFirst: "", timeLast: "", countries: [], sessionIds: [], spanIds: [], hosts: [], sources: [] },
       };
       calls.push(call);
       return call;
+    }
+
+    const addTo = (list, v) => { if (v && !list.includes(v)) list.push(v); };
+    // Add a line to a call, with its reference columns (Sequence, time, country, ids, host, source).
+    function addLine(call, line) {
+      line.inCall = true;
+      call.lines.push(line.text);
+      call.lineSeq.push(isNaN(line.seq) ? null : line.seq);
+      const r = line.ref, ref = call.ref, p = line.parsed;
+      if (!isNaN(line.seq)) {
+        if (ref.seqFirst == null) ref.seqFirst = line.seq;
+        ref.seqLast = line.seq;
+      }
+      if (r.timeText) {
+        if (!ref.timeFirst) ref.timeFirst = r.timeText;
+        ref.timeLast = r.timeText;
+      }
+      addTo(ref.countries, r.country);
+      addTo(ref.sessionIds, r.sessionId || (p && p.ts ? p.traceId : ""));
+      addTo(ref.spanIds, r.spanId || (p && p.ts ? p.spanId : ""));
+      addTo(ref.hosts, r.host);
+      addTo(ref.sources, r.source);
     }
 
     for (const line of lines) {
@@ -108,7 +143,7 @@
           call.complete[part] = true;
           if (part === "response") delete open[key]; // call finished
         }
-        if (call) { call.lines.push(line.text); if (!isNaN(line.time)) call.endTime = line.time; }
+        if (call) { addLine(call, line); if (!isNaN(line.time)) call.endTime = line.time; }
         continue;
       }
 
@@ -116,7 +151,7 @@
       const body = BODY_RE.exec(msg);
       if (!field && !body) { unmatched++; continue; }
       if (!call) call = open[key] = newCall(p, line); // log started mid-call (e.g. max results)
-      call.lines.push(line.text);
+      addLine(call, line);
       if (!isNaN(line.time)) call.endTime = line.time;
 
       if (body) {
@@ -147,7 +182,88 @@
       c.durationMs = !isNaN(c.startTime) && !isNaN(c.endTime) ? c.endTime - c.startTime : null;
       delete c.phase;
     }
-    return { calls, lines: lines.length, unmatched };
+    const issues = findIssues(lines, calls);
+    return { calls, lines: lines.length, unmatched, issues };
+  }
+
+  // "ERROR", "WARN" (WARNING), "FATAL" (SEVERE counts as ERROR); "" for other levels.
+  function normLevel(l) {
+    const u = String(l || "").trim().toUpperCase();
+    if (u === "ERROR" || u === "SEVERE") return "ERROR";
+    if (u === "WARN" || u === "WARNING") return "WARN";
+    if (u === "FATAL") return "FATAL";
+    return "";
+  }
+  const LEVEL_IN_TEXT = /\b(FATAL|ERROR|WARN(?:ING)?)\b/;
+
+  // Level of a line: the query's Level column, else the log prefix, else an upper-case
+  // ERROR/WARN/FATAL word when neither gives a level.
+  function lineLevel(line) {
+    const known = line.ref.level || (line.parsed && line.parsed.ts ? line.parsed.level : "");
+    if (known) return normLevel(known);
+    const m = LEVEL_IN_TEXT.exec(line.text);
+    return m ? normLevel(m[1]) : "";
+  }
+
+  /*
+   * ERROR / WARN / FATAL lines that are not part of a call, each tied to the call it most
+   * likely belongs to: same SessionId + SpanId, else same SessionId, else (no id at all)
+   * same Country. Among those, the call it falls inside (by Sequence, else time), else the
+   * nearest one. call -1 = no call found. Each call also gets its own list (call.issues).
+   */
+  function findIssues(lines, calls) {
+    const issues = [];
+    for (const line of lines) {
+      if (line.inCall) continue;
+      const level = lineLevel(line);
+      if (!level) continue;
+      const p = line.parsed && line.parsed.ts ? line.parsed : null;
+      const sessionId = line.ref.sessionId || (p ? p.traceId : "");
+      const spanId = line.ref.spanId || (p ? p.spanId : "");
+      const issue = {
+        level, text: line.text, seq: isNaN(line.seq) ? null : line.seq, time: line.time,
+        timeText: line.ref.timeText, country: line.ref.country, sessionId, spanId,
+        host: line.ref.host, source: line.ref.source, call: -1, match: "", where: "",
+      };
+      const idx = (test) => calls.map((c, i) => (test(c) ? i : -1)).filter((i) => i !== -1);
+      let cands = [];
+      if (sessionId && spanId) {
+        cands = idx((c) => c.ref.sessionIds.includes(sessionId) && c.ref.spanIds.includes(spanId));
+        issue.match = "span";
+      }
+      if (!cands.length && sessionId) {
+        cands = idx((c) => c.ref.sessionIds.includes(sessionId));
+        issue.match = "session";
+      }
+      if (!cands.length && !sessionId && issue.country) {
+        cands = idx((c) => c.ref.countries.includes(issue.country));
+        issue.match = "country";
+      }
+      if (cands.length) {
+        let best = null;
+        for (const i of cands) {
+          const c = calls[i];
+          const bySeq = issue.seq != null && c.ref.seqFirst != null;
+          const pos = bySeq ? issue.seq : issue.time;
+          const lo = bySeq ? c.ref.seqFirst : c.startTime;
+          const hi = bySeq ? c.ref.seqLast : c.endTime;
+          let dist = Infinity, where = "";
+          if (pos != null && !isNaN(pos) && !isNaN(lo) && !isNaN(hi)) {
+            if (pos < lo) { dist = lo - pos; where = "before"; }
+            else if (pos > hi) { dist = pos - hi; where = "after"; }
+            else { dist = 0; where = "inside"; }
+          }
+          if (!best || dist < best.dist) best = { i, dist, where };
+        }
+        issue.call = best.i;
+        issue.where = best.where;
+        calls[best.i].issues.push(issue);
+      } else {
+        issue.match = "";
+      }
+      issues.push(issue);
+    }
+    return issues;
   }
 
   /*
@@ -255,7 +371,7 @@
     return null;
   }
 
-  const api = { parseLine, parseEvents, formatBody, mapUris, statusClass, perfRows, perfStats, epochMs };
+  const api = { parseLine, parseEvents, normLevel, formatBody, mapUris, statusClass, perfRows, perfStats, epochMs };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OAOZTrace = api;
 })(typeof window !== "undefined" ? window : this);

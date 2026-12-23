@@ -250,6 +250,30 @@
               <button id="api-collapse" class="ghost" type="button" hidden>Collapse all</button>
             </div>
           </div>
+          <div id="session-box" class="uri-list-box" hidden>
+            <div class="card-head">
+              <h3>Sessions</h3>
+              <span id="session-info" class="hint"></span>
+            </div>
+            <div class="table-wrap uri-list-wrap">
+              <table class="results-table">
+                <thead><tr><th>Session Id</th><th>Country</th><th class="num">Calls</th><th class="num">OK</th><th class="num">Other</th><th class="num">Spans</th><th class="num">Errors / warnings</th><th>First</th><th>Last</th><th>Host</th></tr></thead>
+                <tbody id="session-body"></tbody>
+              </table>
+            </div>
+          </div>
+          <div id="issue-box" class="uri-list-box" hidden>
+            <div class="card-head">
+              <h3>Errors and warnings</h3>
+              <span id="issue-info" class="hint"></span>
+            </div>
+            <div class="table-wrap uri-list-wrap">
+              <table class="results-table issue-table">
+                <thead><tr><th>#</th><th>Level</th><th>Sequence</th><th>Time</th><th>Country</th><th>Log line</th><th>API call</th></tr></thead>
+                <tbody id="issue-body"></tbody>
+              </table>
+            </div>
+          </div>
           <div id="perf-box" class="uri-list-box" hidden>
             <div class="card-head">
               <h3>Performance</h3>
@@ -351,6 +375,22 @@
           <div>
             <label for="spl-json-seq">JSON sequence field <span class="hint">(optional; orders lines with the same time)</span></label>
             <input id="spl-json-seq" type="text" spellcheck="false" placeholder="sequence">
+          </div>
+          <div>
+            <label for="spl-json-trace">JSON session id field <span class="hint">(gives SessionId)</span></label>
+            <input id="spl-json-trace" type="text" spellcheck="false" placeholder="traceId">
+          </div>
+          <div>
+            <label for="spl-json-span">JSON span id field <span class="hint">(gives SpanId)</span></label>
+            <input id="spl-json-span" type="text" spellcheck="false" placeholder="spanId">
+          </div>
+          <div>
+            <label for="spl-raw-app">Raw log app name <span class="hint">(optional; the [app] before [SessionId] [SpanId])</span></label>
+            <input id="spl-raw-app" type="text" spellcheck="false" placeholder="blank = any app name">
+          </div>
+          <div>
+            <label for="spl-json-level">JSON level field <span class="hint">(gives Level: ERROR / WARN lines)</span></label>
+            <input id="spl-json-level" type="text" spellcheck="false" placeholder="level">
           </div>
         </div>
       </div>

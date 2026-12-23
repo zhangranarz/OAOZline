@@ -94,10 +94,18 @@ assert.strictEqual(S.buildQuery(mix), [
   "| spath path=message output=JsonMessage",
   "| eval LogSequence=tonumber(LogSequence)",
   '| eval Message=if(Country="TH", coalesce(JsonMessage, _raw), _raw)',
+  "| spath path=traceId output=JsonTraceId",
+  "| spath path=spanId output=JsonSpanId",
+  '| rex field=_raw "\\[[^\\]]+\\]\\s+\\[(?<RawSessionId>[a-fA-F0-9]{32})\\]\\s+\\[(?<RawSpanId>[a-fA-F0-9]{16})\\]"',
+  "| eval SessionId=coalesce(RawSessionId, JsonTraceId)",
+  "| eval SpanId=coalesce(RawSpanId, JsonSpanId)",
+  "| spath path=level output=JsonLevel",
+  '| rex field=Message "^\\S+\\s+\\[[^\\]]*\\]\\s+(?<RawLevel>[A-Za-z]+)\\s+\\["',
+  "| eval Level=upper(coalesce(RawLevel, JsonLevel))",
   '| eval SortSequence=if(Country="TH", LogSequence, null())',
   "| sort 0 _time SortSequence source _cd",
   "| streamstats count as Sequence",
-  "| table Sequence _time Country Message",
+  "| table Sequence _time Country Level SessionId SpanId host source Message",
 ].join("\n"));
 // The URI list and performance searches use the search part only.
 assert.ok(S.buildUriQuery(mix).startsWith('(source="/var/sg/log/pods/spl-banking-*log" OR source="/var/th/log/pods/spl-banking-*log") earliest=-24h "sessionid" "/api/"'));
@@ -106,9 +114,14 @@ assert.ok(!S.buildUriQuery(mix).includes("Country"));
 assert.strictEqual(S.buildPipeline({ sources: [{ country: "SG", source: "/a/*log" }] }), [
   '| eval Country=case(like(source,"/a/%log"), "SG", true(), "Other")',
   "| eval Message=_raw",
+  '| rex field=_raw "\\[[^\\]]+\\]\\s+\\[(?<RawSessionId>[a-fA-F0-9]{32})\\]\\s+\\[(?<RawSpanId>[a-fA-F0-9]{16})\\]"',
+  "| eval SessionId=RawSessionId",
+  "| eval SpanId=RawSpanId",
+  '| rex field=Message "^\\S+\\s+\\[[^\\]]*\\]\\s+(?<RawLevel>[A-Za-z]+)\\s+\\["',
+  "| eval Level=upper(RawLevel)",
   "| sort 0 _time source _cd",
   "| streamstats count as Sequence",
-  "| table Sequence _time Country Message",
+  "| table Sequence _time Country Level SessionId SpanId host source Message",
 ].join("\n"));
 // Two JSON countries -> in(); no sequence field -> no SortSequence; odd field names quoted.
 const two = S.buildPipeline({ jsonMessageField: "log msg", jsonSequenceField: "", sources: [
@@ -117,6 +130,17 @@ assert.ok(two.includes('| spath path="log msg" output=JsonMessage'));
 assert.ok(two.includes('| eval Message=if(in(Country, "TH", "VN"), coalesce(JsonMessage, _raw), _raw)'));
 assert.ok(!two.includes("SortSequence") && two.includes("| sort 0 _time source _cd"));
 assert.strictEqual(S.buildPipeline({ sources: [] }), "");
+
+// SessionId / SpanId rex: named app (regex-escaped), matches a made-up log line.
+const appPipe = S.buildPipeline({ rawApp: "Demo.App", sources: [{ country: "SG", source: "/a" }] });
+const idRex = /\| rex field=_raw "(.*)"/.exec(appPipe)[1];
+assert.ok(idRex.startsWith("\\[Demo\\.App\\]"));
+const idm = new RegExp(idRex).exec("10/03/26.301 [Default] info [Demo.App] [0123456789abcdef0123456789abcdef] [fedcba9876543210] c.e.RequestLogging - x");
+assert.deepStrictEqual({ ...idm.groups }, { RawSessionId: "0123456789abcdef0123456789abcdef", RawSpanId: "fedcba9876543210" });
+assert.strictEqual(new RegExp(idRex).exec("[Other.App] [0123456789abcdef0123456789abcdef] [fedcba9876543210]"), null);
+// Blank JSON id fields: no spath for them, ids from the raw line only.
+const noIds = S.buildPipeline({ jsonTraceField: "", jsonSpanField: "", sources: [{ country: "TH", source: "/th", raw: false }] });
+assert.ok(!noIds.includes("JsonTraceId") && noIds.includes("| eval SessionId=RawSessionId"));
 assert.strictEqual(S.buildQuery({ sources: [] }), "");
 
 // Splunk URL check.
