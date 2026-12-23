@@ -373,19 +373,22 @@
       endCall = ci;
       break;
     }
-    if (endCall !== -1) {
-      const last = out.length ? out[out.length - 1] : null;
-      const startRow = out.length && out[0].inferred === "request" ? out[0] : null;
-      if (last && last.call === -1) {
-        // Another URI is still missing too: the newest one gets that Response.
-        take(last, endCall, "response");
-      } else if (startRow) {
-        // Only the first URI was missing: its Request is at the start of the extract and its
-        // Response at the end. Join them into one call (see joinCalls) when that fits.
-        const a = list[startRow.call], b = list[endCall];
-        const aHasResponse = String(a.status || "").trim() || String(a.response.body || "").trim();
-        const bHasRequest = String(b.request.body || "").trim() || norm(b.method);
-        if (!aHasResponse && !bHasRequest) { startRow.join = endCall; used.add(endCall); }
+    const last = out.length ? out[out.length - 1] : null;
+    const startRow = out.length && out[0].inferred === "request" ? out[0] : null;
+    if (endCall !== -1 && last && last.call === -1) {
+      // Another URI is still missing too: the newest one gets that Response.
+      take(last, endCall, "response");
+    } else if (startRow) {
+      // Only the first URI was missing: its Request is at the start of the extract and its
+      // Response comes later. Join the last call that has a Response and no URI (logged after
+      // the first URI's call, not started by "request begin") into it; see joinCalls.
+      for (let ci = list.length - 1; ci > startRow.call; ci--) {
+        const c = list[ci];
+        if (used.has(ci) || norm(c.uri) || c.begun) continue;
+        if (!String(c.status || "").trim() && !String(c.response.body || "").trim()) continue;
+        startRow.join = ci;
+        used.add(ci);
+        break;
       }
     }
     return out;
@@ -404,17 +407,31 @@
     const a = calls[ai], b = calls[bi];
     const ref = Object.assign({}, a.ref);
     ref.seqFirst = a.ref.seqFirst != null ? a.ref.seqFirst : b.ref.seqFirst;
-    ref.seqLast = b.ref.seqLast != null ? b.ref.seqLast : a.ref.seqLast;
+    ref.seqLast = Math.max(a.ref.seqLast != null ? a.ref.seqLast : -Infinity, b.ref.seqLast != null ? b.ref.seqLast : -Infinity);
+    if (!isFinite(ref.seqLast)) ref.seqLast = null;
     ref.timeFirst = a.ref.timeFirst || b.ref.timeFirst;
     ref.timeLast = b.ref.timeLast || a.ref.timeLast;
     for (const k of ["countries", "sessionIds", "spanIds", "hosts", "sources"]) {
       ref[k] = a.ref[k].concat(b.ref[k].filter((v) => !a.ref[k].includes(v)));
     }
     const endTime = !isNaN(b.endTime) ? b.endTime : a.endTime;
+    // The first URI's Request is kept (gaps filled from the later call); the later call's
+    // Response is used where it has one. All lines are kept, in Sequence order.
+    const pick = (x, y) => (String(x || "").trim() ? x : y);
+    const bResp = String(b.status || "").trim() || String(b.response.body || "").trim();
+    const resp = bResp ? b : a;
+    let pairs = a.lines.map((l, k) => [l, a.lineSeq[k]]).concat(b.lines.map((l, k) => [l, b.lineSeq[k]]));
+    if (pairs.every((x) => x[1] != null)) pairs = pairs.map((x, k) => [x, k]).sort((x, y) => x[0][1] - y[0][1] || x[1] - y[1]).map((x) => x[0]);
     const joined = Object.assign({}, a, {
-      status: b.status, statusText: b.statusText, response: b.response,
-      complete: { request: a.complete.request, response: b.complete.response },
-      lines: a.lines.concat(b.lines), lineSeq: a.lineSeq.concat(b.lineSeq),
+      method: pick(a.method, b.method),
+      request: { headers: pick(a.request.headers, b.request.headers), body: pick(a.request.body, b.request.body) },
+      status: pick(resp.status, a.status), statusText: pick(resp.statusText, a.statusText),
+      response: {
+        headers: pick(resp.response.headers, a.response.headers || b.response.headers),
+        body: pick(resp.response.body, a.response.body || b.response.body),
+      },
+      complete: { request: a.complete.request || b.complete.request, response: a.complete.response || b.complete.response },
+      lines: pairs.map((x) => x[0]), lineSeq: pairs.map((x) => x[1]),
       issues: a.issues.concat(b.issues), endTime, ref, joined: true,
       durationMs: !isNaN(a.startTime) && !isNaN(endTime) ? endTime - a.startTime : null,
     });

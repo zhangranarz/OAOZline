@@ -640,7 +640,7 @@ function renderUriList(calls, show, mappedIn) {
         cell.appendChild(el("div", "hint", {
           request: "inferred: Request body before the first request begin",
           response: "inferred: Response after the last response end",
-          "request+response": "inferred: Request body before the first request begin + Response after the last response end",
+          "request+response": "inferred: Request body before the first request begin + a later Response with no URI",
         }[m.inferred] || "inferred"));
       }
     }

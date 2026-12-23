@@ -488,8 +488,46 @@ assert.strictEqual(none.calls.length, 3);
 const jm2 = T.mapUris([{ time: jt(9), uri: "https://api.example.test/late" }].concat(jItems), jr.calls);
 assert.deepStrictEqual(jm2.map((x) => [x.call, x.inferred, x.join]), [[0, "request", undefined], [1, "", undefined], [2, "response", undefined]]);
 assert.strictEqual(T.joinCalls(jr.calls, jm2, jr.issues).calls.length, 3);
-// The end call is not joined when it has a Request of its own.
-const withReq = jr.calls.map((c, i) => (i === 2 ? Object.assign({}, c, { method: "POST" }) : c));
-assert.strictEqual(T.mapUris(jItems, withReq)[0].join, undefined);
+// Joined even when the later call has a Request of its own: the first URI's Request is kept.
+const withReq = jr.calls.map((c, i) => (i === 2 ? Object.assign({}, c, { method: "POST", request: { headers: "", body: "{\"down\":1}" } }) : c));
+const wm = T.mapUris(jItems, withReq);
+assert.strictEqual(wm[0].join, 2);
+const wj = T.joinCalls(withReq, wm, []);
+assert.strictEqual(wj.calls.length, 2);
+assert.strictEqual(wj.calls[0].request.body, "{\"id\":\"first\"}");
+assert.strictEqual(wj.calls[0].method, "POST");
+assert.strictEqual(wj.calls[0].response.body, "{\"clientRef\":\"first\"}");
+
+// The first call's Response arrives as a full response block on another span, before a later
+// call finishes (overlapping spans), plus a free-text Request line of its own.
+const SPX = SP.replace("[span-sg]", "[span-x]"), SPY = SP.replace("[span-sg]", "[span-y]");
+const overlapRows = [
+  SP + "Request body: {\"id\":\"first\"}",
+  SP + "==========request end==========",
+  SPY + "==========request begin==========",
+  SPY + "URI : https://api.example.test/two",
+  SPX + TAG + "notify client Request: {\"down\":1}",
+  SPX + "==========response begin==========",
+  SPX + "Status code : 201 Created",
+  SPX + "Response body: {\"done\":true}",
+  SPX + "==========response end==========",
+  SPY + "==========response begin==========",
+  SPY + "Status code : 200 OK",
+  SPY + "==========response end==========",
+].map((m, i) => ({ Sequence: String(i + 1), _time: "2026-03-10T10:00:01.000+08:00", Country: "SG", Message: m }));
+const orr = T.parseEvents(overlapRows);
+assert.strictEqual(orr.calls.length, 3);
+const ot = Date.parse("2026-03-10T10:00:01.000+08:00");
+const om = T.mapUris([{ time: ot, uri: "https://api.example.test/two" }, { time: ot, uri: "https://api.example.test/first" }], orr.calls);
+const oj = T.joinCalls(orr.calls, om, orr.issues);
+assert.strictEqual(oj.calls.length, 2);
+assert.deepStrictEqual(oj.mapped.map((x) => [x.uri, x.call, x.inferred]),
+  [["https://api.example.test/first", 0, "request+response"], ["https://api.example.test/two", 1, ""]]);
+assert.strictEqual(oj.calls[0].request.body, "{\"id\":\"first\"}");
+assert.strictEqual(oj.calls[0].status, "201 Created");
+assert.strictEqual(oj.calls[0].response.body, "{\"done\":true}");
+assert.deepStrictEqual(oj.calls[0].lineSeq, [1, 2, 5, 6, 7, 8, 9]);
+assert.strictEqual(oj.calls[0].ref.seqLast, 9);
+assert.strictEqual(oj.calls[1].status, "200 OK");
 
 console.log("trace.test.js: all passed");
