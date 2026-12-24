@@ -595,4 +595,25 @@ assert.deepStrictEqual(names.steps.filter((x) => x.divider).map((x) => x.divider
   ["Session 1 · customers", "Session 2 · orders", "Session 3", "Session 4 · items"]);
 assert.ok(!names.uml.includes("== Session a") && !seq.uml.includes("s1"));
 
+// messageBody: the JSON body of a Compare API message (tags, raw line prefix, trailing text dropped).
+assert.deepStrictEqual(T.messageBody('[AUDIT ok guest] Request body: {"a":1}_'), { text: "Request body", body: '{"a":1}' });
+assert.deepStrictEqual(T.messageBody('notify client Request: {"a":[1]}'), { text: "notify client Request", body: '{"a":[1]}' });
+assert.deepStrictEqual(T.messageBody("10/03/26.305 " + P + 'Request body:{"x":true}'), { text: "Request body", body: '{"x":true}' });
+assert.deepStrictEqual(T.messageBody("plain text"), { text: "plain text", body: "" });
+assert.deepStrictEqual(T.messageBody(null), { text: "", body: "" });
+// parseJson: plain, repaired, not JSON.
+assert.deepStrictEqual(T.parseJson('{"h":"{"code":"AAA"}}'), { h: { code: "AAA" } });
+assert.strictEqual(T.parseJson("nope"), null);
+// compareBodies: paths in first-seen order; missing field = different; non-JSON bodies ignored.
+const cmp = T.compareBodies(['{"a":1,"b":{"c":"x"},"l":[{"k":"v"}],"e":[]}', '{"a":2,"b":{"c":"x"},"l":[{"k":"v"}],"n":null}', "not json"]);
+assert.deepStrictEqual(cmp.json, [true, true, false]);
+assert.deepStrictEqual(cmp.rows.map((r) => [r.path, r.values, r.same]), [
+  ["a", ["1", "2", undefined], false],
+  ["b.c", ["x", "x", undefined], true],
+  ["l[0].k", ["v", "v", undefined], true],
+  ["e", ["[]", undefined, undefined], false],
+  ["n", [undefined, "null", undefined], false],
+]);
+assert.deepStrictEqual(T.compareBodies(["5"]), { json: [false], rows: [] }); // only objects and arrays count as bodies
+
 console.log("trace.test.js: all passed");

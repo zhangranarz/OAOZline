@@ -83,6 +83,12 @@ function buildSessionSearch(panel) {
     '  <label for="app-be-prefix" class="spaced">Direction otherwise <span class="hint">(text before the service name in capitals, e.g. BE -&gt; CARDSVC; kept as typed)</span></label>' +
     '  <input id="app-be-prefix" type="text" spellcheck="false" placeholder="blank = the service name only">' +
     '</div>' +
+    '<div class="uri-box spaced">' +
+    '  <strong>Compare API</strong> <span class="hint">(tick API entries in the API List, then Compare API: the messages of their sessions)</span>' +
+    '  <label id="app-cmp-terms-label" class="spaced">Compare search terms <span class="hint">(each is added in "quotes", all must match)</span></label>' +
+    '  <ul id="app-cmp-term-rows" class="term-list" aria-labelledby="app-cmp-terms-label"></ul>' +
+    '  <button id="app-cmp-term-add" class="ghost" type="button">+ Add term</button>' +
+    '</div>' +
     '<div class="run-row">' +
     '  <button id="app-sess-run" class="primary" type="button">' +
     '    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2.5"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
@@ -101,6 +107,11 @@ function buildSessionSearch(panel) {
     '    <button id="app-apil-copy" class="ghost" type="button">Copy</button>' +
     '  </div>' +
     '  <pre id="app-apil-query" class="query" tabindex="0"></pre>' +
+    '  <div class="card-head spaced">' +
+    '    <label for="app-cmp-query">Compare API query <span class="hint">(the Session Ids of the ticked API entries are filled in when it runs)</span></label>' +
+    '    <button id="app-cmp-copy" class="ghost" type="button">Copy</button>' +
+    '  </div>' +
+    '  <pre id="app-cmp-query" class="query" tabindex="0"></pre>' +
     '</div>';
   const time = card.querySelector(".sess-time");
   time.append(old.querySelector("#app-spl-earliest").closest(".fields"), old.querySelector("#app-range-fields"));
@@ -109,8 +120,11 @@ function buildSessionSearch(panel) {
   list.id = "app-sess-card";
   list.hidden = true;
   list.innerHTML =
-    '<div class="card-head"><h2>Session Ids</h2><span id="app-sess-info" class="hint"></span></div>' +
-    '<div class="table-wrap"><table class="results-table">' +
+    '<div class="card-head"><h2>Session Ids</h2><div class="row-actions"><span id="app-sess-info" class="hint"></span>' +
+    '<button id="app-sess-toggle" class="ghost toggle" type="button" aria-expanded="false" aria-controls="app-sess-wrap">' +
+    '<svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg><span>Show</span></button>' +
+    '</div></div>' +
+    '<div id="app-sess-wrap" class="table-wrap" hidden><table class="results-table">' +
     '<thead><tr><th>#</th><th>Session Id</th></tr></thead><tbody id="app-sess-body"></tbody>' +
     '</table></div>';
   const apis = document.createElement("div");
@@ -118,9 +132,12 @@ function buildSessionSearch(panel) {
   apis.id = "app-apil-card";
   apis.hidden = true;
   apis.innerHTML =
-    '<div class="card-head"><h2>API List</h2><span id="app-apil-info" class="hint"></span></div>' +
-    '<div class="table-wrap"><table class="results-table">' +
-    '<thead><tr><th>Sequence</th><th>Time</th><th>Country</th><th>Session Id</th><th>Direction</th><th>API</th></tr></thead>' +
+    '<div class="card-head"><h2>API List</h2><div class="row-actions"><span id="app-apil-info" class="hint"></span>' +
+    '<button id="app-apil-copyres" class="ghost" type="button" title="Copy as tab-separated text (pastes into Excel as columns)" hidden>Copy</button>' +
+    '<button id="app-cmp-run" class="primary" type="button" disabled hidden title="Tick API entries first">Compare API</button>' +
+    '</div></div>' +
+    '<div class="table-wrap"><table id="app-apil-table" class="results-table">' +
+    '<thead><tr><th class="pick"><input type="checkbox" id="app-apil-all" aria-label="Tick all API entries"></th><th>Sequence</th><th>Time</th><th>Country</th><th>Session Id</th><th>Direction</th><th>API</th></tr></thead>' +
     '<tbody id="app-apil-body"></tbody>' +
     '</table></div>';
   search.prepend(card);
@@ -144,7 +161,10 @@ function buildSessionSearch(panel) {
     '  <span>API Result</span></button>' +
     '<button class="tab sub" role="tab" id="app-tab-sequence" data-tab="sequence" aria-controls="app-panel-sequence">' +
     '  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="3" x2="5" y2="21"/><line x1="19" y1="3" x2="19" y2="21"/><polyline points="5 8 19 8 16 5"/><polyline points="19 15 5 15 8 18"/></svg>' +
-    '  <span>Sequence</span></button>';
+    '  <span>Sequence</span></button>' +
+    '<button class="tab sub" role="tab" id="app-tab-compare" data-tab="compare" aria-controls="app-panel-compare">' +
+    '  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1"/><rect x="14" y="4" width="7" height="16" rx="1"/><line x1="12" y1="2" x2="12" y2="22"/></svg>' +
+    '  <span>Compare</span></button>';
   const result = document.createElement("section");
   result.className = "panel";
   result.id = "app-panel-result";
@@ -178,7 +198,38 @@ function buildSessionSearch(panel) {
     '    <pre id="app-seq-uml" class="query" tabindex="0"></pre>' +
     '  </div>' +
     '</div>';
-  analysis.prepend(nav, result, seq);
+  const cmp = document.createElement("section");
+  cmp.className = "panel";
+  cmp.id = "app-panel-compare";
+  cmp.setAttribute("role", "tabpanel");
+  cmp.setAttribute("aria-labelledby", "app-tab-compare");
+  cmp.hidden = true;
+  cmp.innerHTML =
+    '<div class="card">' +
+    '  <div class="card-head">' +
+    '    <h2>Compare API</h2>' +
+    '    <div class="row-actions">' +
+    '      <span id="app-cmp-info" class="hint"></span>' +
+    '      <button id="app-cmp-copyres" class="ghost" type="button" title="Copy as tab-separated text (pastes into Excel as columns)" hidden>Copy</button>' +
+    '    </div>' +
+    '  </div>' +
+    '  <p id="app-cmp-msg" class="run-msg" role="status" hidden></p>' +
+    '  <p id="app-cmp-empty" class="hint api-empty">Tick API entries in API Result and click Compare API to compare their messages here.</p>' +
+    '  <div id="app-cmp-wrap" hidden>' +
+    '    <div class="row-actions">' +
+    '      <label class="radio hint"><input type="checkbox" id="app-cmp-diff"> Only differences</label>' +
+    '      <label class="radio hint"><input type="checkbox" id="app-cmp-mask" checked> Mask with Data Masking rules</label>' +
+    '    </div>' +
+    '    <div class="table-wrap spaced"><table id="app-cmp-table" class="results-table cmp-table"></table></div>' +
+    '    <details class="spaced"><summary>Messages</summary><div id="app-cmp-msgs" class="cmp-msgs"></div></details>' +
+    '    <div class="card-head spaced">' +
+    '      <label for="app-cmp-used">Query run</label>' +
+    '      <button id="app-cmp-copy2" class="ghost" type="button">Copy</button>' +
+    '    </div>' +
+    '    <pre id="app-cmp-used" class="query" tabindex="0"></pre>' +
+    '  </div>' +
+    '</div>';
+  analysis.prepend(nav, result, seq, cmp);
 }
 buildAppTrace();
 
@@ -560,6 +611,7 @@ function createTrace(o) {
     perfTerms: { ul: "perf-term-rows", first: "e.g. diffTime in ms::", other: "Another term", name: "Performance search term" },
     sessionTerms: { ul: "sess-term-rows", first: "e.g. an application id", other: "Another term", name: "Session search term" },
     apiTerms: { ul: "api-term-rows", first: "e.g. /api", other: "Another term", name: "API search term" },
+    compareTerms: { ul: "cmp-term-rows", first: "e.g. Request body", other: "e.g. an application id", name: "Compare search term" },
   };
 
   function renderTermList(key) {
@@ -627,6 +679,7 @@ function createTrace(o) {
     renderTermList("perfTerms");
     if ($("sess-term-rows")) renderTermList("sessionTerms");
     if ($("api-term-rows")) renderTermList("apiTerms");
+    if ($("cmp-term-rows")) renderTermList("compareTerms");
     if ($("web-pattern")) $("web-pattern").value = splCfg.webApiPattern || "";
     if ($("web-label")) $("web-label").value = splCfg.webApiLabel || "";
     if ($("be-prefix")) $("be-prefix").value = splCfg.beApiPrefix == null ? "BE -> " : splCfg.beApiPrefix;
@@ -673,6 +726,8 @@ function createTrace(o) {
       $("sess-query").textContent = S.buildSessionQuery(qcfg()) ||
         "(enter a search term, and select at least one country in Splunk Setup)";
       $("apil-query").textContent = S.buildApiListQuery(qcfg(), null) || "(select at least one country in Splunk Setup)";
+      $("cmp-query").textContent = S.buildCompareQuery(qcfg(), null) ||
+        "(enter at least one compare search term and select at least one country in Splunk Setup)";
     }
     updateSelectionUI();
   }
@@ -1324,6 +1379,21 @@ function createTrace(o) {
       p.className = "run-msg" + (kind ? " " + kind : "");
       p.hidden = !text;
     };
+    // Session Ids table: hidden by default, Hide/Show remembered.
+    const SESS_OPEN_KEY = o.key + ".sessOpen";
+    const setSessOpen = (open, save) => {
+      $("sess-wrap").hidden = !open;
+      $("sess-card").classList.toggle("collapsed", !open);
+      const btn = $("sess-toggle");
+      btn.setAttribute("aria-expanded", String(open));
+      btn.querySelector("span").textContent = open ? "Hide" : "Show";
+      if (save) { try { localStorage.setItem(SESS_OPEN_KEY, open ? "1" : "0"); } catch (e) { /* storage blocked */ } }
+    };
+    $("sess-toggle").addEventListener("click", () => setSessOpen($("sess-wrap").hidden, true));
+    let sessOpen = false;
+    try { sessOpen = localStorage.getItem(SESS_OPEN_KEY) === "1"; } catch (e) { /* storage blocked */ }
+    setSessOpen(sessOpen, false);
+
     const renderSessionIds = (ids, data) => {
       const body = $("sess-body");
       body.textContent = "";
@@ -1367,16 +1437,44 @@ function createTrace(o) {
       if (has) $("seq-preview").appendChild(sequenceSvg(sq));
       if (!has && rows) $("seq-empty").textContent = "No API calls to draw.";
     };
+    // Ticked API List entries, for Compare API.
+    let apiRows = [];
+    const pickedRows = () => [...$("apil-body").querySelectorAll("input[type=checkbox]:checked")]
+      .map((cb) => apiRows[Number(cb.dataset.i)]).filter(Boolean);
+    const updatePicked = () => {
+      const n = pickedRows().length;
+      const all = $("apil-body").querySelectorAll("input[type=checkbox]").length;
+      const btn = $("cmp-run");
+      btn.hidden = !apiRows.length;
+      btn.disabled = !n;
+      btn.textContent = n ? "Compare API (" + n + ")" : "Compare API";
+      btn.title = n ? "" : "Tick API entries first";
+      $("apil-all").checked = !!all && n === all;
+      $("apil-all").indeterminate = n > 0 && n < all;
+    };
+    $("apil-all").addEventListener("change", (e) => {
+      $("apil-body").querySelectorAll("input[type=checkbox]").forEach((cb) => { cb.checked = e.target.checked; });
+      updatePicked();
+    });
+
+    const API_COLS = [["Sequence", "Sequence"], ["_time", "Time"], ["Country", "Country"],
+      ["SessionId", "Session Id"], ["Direction", "Direction"], ["API", "API"]];
+    let apiListText = "";
     const renderApiList = (data, error) => {
       renderSequence(data ? data.results || [] : null);
       const body = $("apil-body");
       body.textContent = "";
+      apiListText = "";
+      apiRows = [];
+      $("apil-copyres").hidden = true;
+      $("apil-all").checked = false;
+      updatePicked();
       $("apil-card").hidden = !data && !error;
       if (!data && !error) return;
       const note = (text, cls) => {
         const tr = el("tr");
         const td = el("td", cls || null, text);
-        td.colSpan = 6;
+        td.colSpan = 7;
         tr.appendChild(td);
         body.appendChild(tr);
       };
@@ -1390,8 +1488,22 @@ function createTrace(o) {
       $("apil-info").textContent = rows.length + " API call" + (rows.length === 1 ? "" : "s") + " · " +
         nSess + " session" + (nSess === 1 ? "" : "s") + (capped ? " · limited by Max results (" + conn.count + ")" : "");
       if (!rows.length) return note("No API calls found for these Session Ids. Check the API search terms.");
-      for (const r of rows) {
+      const tsv = (v) => String(v).replace(/[\t\r\n]+/g, " ");
+      apiListText = [API_COLS.map((c) => c[1]).join("\t")]
+        .concat(rows.map((r) => API_COLS.map((c) => tsv(cell(r, c[0]))).join("\t"))).join("\n");
+      $("apil-copyres").hidden = false;
+      apiRows = rows;
+      updatePicked();
+      rows.forEach((r, i) => {
         const tr = el("tr");
+        const pick = el("td", "pick");
+        const cb = el("input");
+        cb.type = "checkbox";
+        cb.dataset.i = String(i);
+        cb.setAttribute("aria-label", "Tick API entry " + cell(r, "Sequence"));
+        cb.addEventListener("change", updatePicked);
+        pick.appendChild(cb);
+        tr.appendChild(pick);
         tr.appendChild(el("td", null, cell(r, "Sequence")));
         tr.appendChild(el("td", "time", cell(r, "_time")));
         tr.appendChild(el("td", null, cell(r, "Country")));
@@ -1401,7 +1513,7 @@ function createTrace(o) {
         tr.appendChild(el("td", "api-dir" + (dir === webLabel ? " web" : ""), dir));
         tr.appendChild(el("td", "sess-id", cell(r, "API")));
         body.appendChild(tr);
-      }
+      });
     };
     const findSessions = async () => {
       const problem = setupProblem() ||
@@ -1451,11 +1563,139 @@ function createTrace(o) {
         btn.disabled = false;
       }
     };
+    /* Compare API: the messages (with the compare terms) of the ticked entries' sessions,
+       their JSON bodies side by side, field by field. */
+    const cmpMsg = (text, kind) => {
+      const p = $("cmp-msg");
+      p.textContent = text;
+      p.className = "run-msg" + (kind ? " " + kind : "");
+      p.hidden = !text;
+    };
+    let cmpLast = null; // { picked, ids, data, query } of the last compare, redrawn when Mask changes
+    let cmpText = "";
+    const renderCompare = () => {
+      const { picked, ids, data } = cmpLast;
+      if (o.maskKey) maskRules = loadMaskRules(); // the rules may have changed on API Trace
+      const show = (text) => ($("cmp-mask").checked ? maskAlways(text) : text);
+      // Sessions numbered as in the sequence diagram: order of first appearance in the API List.
+      const order = [];
+      for (const r of apiRows) { const sid = cell(r, "SessionId"); if (!order.includes(sid)) order.push(sid); }
+      const msgs = {};
+      for (const row of data.results || []) {
+        const sid = cell(row, "SessionId");
+        (msgs[sid] = msgs[sid] || []).push(show(cell(row, "Message")));
+      }
+      const cols = [];
+      const missing = [];
+      for (const sid of ids) {
+        const list = msgs[sid] || [];
+        const n = order.indexOf(sid) + 1;
+        const apis = [...new Set(picked.filter((r) => cell(r, "SessionId") === sid).map((r) => cell(r, "API")))];
+        if (!list.length) missing.push("Session " + n);
+        list.forEach((m, k) => {
+          const b = T.messageBody(m);
+          cols.push({ title: "Session " + n + (list.length > 1 ? " · #" + (k + 1) : ""), sid, apis, text: b.text, body: b.body, message: m });
+        });
+      }
+      const cmp = T.compareBodies(cols.map((c) => c.body));
+      const diff = cmp.rows.filter((r) => !r.same).length;
+      $("cmp-info").textContent = cols.length + " message" + (cols.length === 1 ? "" : "s") + " · " +
+        cmp.rows.length + " field" + (cmp.rows.length === 1 ? "" : "s") + " · " + diff + " different";
+      const notes = [];
+      if (missing.length) notes.push("No message with the compare terms for " + missing.join(", ") + ".");
+      const notJson = cols.filter((c, i) => !cmp.json[i]).map((c) => c.title);
+      if (notJson.length) notes.push("No JSON body in " + notJson.join(", ") + ": see Messages.");
+      if (data.count >= Number(conn.count)) notes.push("Limited by Max results (" + conn.count + ").");
+      cmpMsg(notes.join(" "), notes.length ? "bad" : "");
+      $("cmp-empty").hidden = true;
+      $("cmp-wrap").hidden = false;
+      $("cmp-copyres").hidden = !cols.length;
+      // Field table: one column per message.
+      const table = $("cmp-table");
+      table.textContent = "";
+      const thead = el("thead");
+      const htr = el("tr");
+      htr.appendChild(el("th", null, "Field"));
+      for (const c of cols) {
+        const th = el("th", "cmp-col");
+        th.appendChild(el("div", null, c.title));
+        const sub = el("div", "hint sess-id", c.sid.slice(0, 8) + "…");
+        sub.title = c.sid;
+        th.appendChild(sub);
+        for (const a of c.apis) th.appendChild(el("div", "hint sess-id", a));
+        if (c.text) th.appendChild(el("div", "hint", c.text));
+        htr.appendChild(th);
+      }
+      thead.appendChild(htr);
+      const tbody = el("tbody");
+      for (const row of cmp.rows) {
+        const tr = el("tr", row.same ? "cmp-same" : "cmp-diff");
+        tr.appendChild(el("td", "sess-id cmp-path", row.path));
+        row.values.forEach((v, i) => {
+          if (!cmp.json[i]) return tr.appendChild(el("td", "hint", "–"));
+          tr.appendChild(v === undefined ? el("td", "hint cmp-missing", "(missing)") : el("td", "sess-id", v));
+        });
+        tbody.appendChild(tr);
+      }
+      if (!cmp.rows.length) {
+        const tr = el("tr");
+        const td = el("td", null, cols.length ? "No JSON fields to compare: see Messages." : "No messages found. Check the compare search terms and the time range.");
+        td.colSpan = cols.length + 1;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+      }
+      table.append(thead, tbody);
+      table.classList.toggle("only-diff", $("cmp-diff").checked);
+      // Messages: each body formatted, side by side.
+      const box = $("cmp-msgs");
+      box.textContent = "";
+      for (const c of cols) {
+        const d = el("div", "cmp-msg");
+        d.appendChild(el("h3", null, c.title));
+        d.appendChild(el("pre", "query", c.body ? T.formatBody(c.body).text : c.message));
+        box.appendChild(d);
+      }
+      // Copy text: tab-separated, header row first.
+      const tsv = (v) => String(v == null ? "" : v).replace(/[\t\r\n]+/g, " ");
+      cmpText = [["Field"].concat(cols.map((c) => c.title + " (" + c.sid + ")")).join("\t")]
+        .concat(cmp.rows.map((row) => [row.path].concat(row.values.map((v, i) => (!cmp.json[i] ? "" : v === undefined ? "(missing)" : tsv(v)))).join("\t")))
+        .join("\n");
+    };
+    const compareApis = async () => {
+      const picked = pickedRows();
+      const ids = [...new Set(picked.map((r) => cell(r, "SessionId")))].filter(Boolean);
+      selectTab("appanalysis", "compare");
+      const problem = setupProblem() || (!ids.length ? "Tick at least one API entry in the API List." : "") ||
+        (!S.activeTerms({ terms: splCfg.compareTerms }).length ? "Enter at least one compare search term on Splunk Search." : "");
+      if (problem) return cmpMsg(problem, "bad");
+      const btn = $("cmp-run");
+      btn.disabled = true;
+      cmpMsg("Getting the messages of " + ids.length + " session" + (ids.length === 1 ? "" : "s") + " from Splunk…");
+      const query = S.buildCompareQuery(qcfg(), ids);
+      try {
+        const data = await splunkSearch(query, byId("conn-pass").value);
+        cmpLast = { picked, ids, data, query };
+        $("cmp-used").textContent = query;
+        renderCompare();
+      } catch (e) {
+        cmpMsg("The compare search failed: " + e.message, "bad");
+      } finally {
+        updatePicked();
+      }
+    };
+    $("cmp-run").addEventListener("click", compareApis);
+    $("cmp-term-add").addEventListener("click", () => addTerm("compareTerms"));
+    $("cmp-copy").addEventListener("click", () => copyQuery($("cmp-copy"), $("cmp-query"), S.buildCompareQuery(qcfg(), null)));
+    $("cmp-copy2").addEventListener("click", () => copyQuery($("cmp-copy2"), $("cmp-used"), cmpLast && cmpLast.query));
+    $("cmp-copyres").addEventListener("click", () => copyQuery($("cmp-copyres"), $("cmp-table"), cmpText));
+    $("cmp-diff").addEventListener("change", (e) => $("cmp-table").classList.toggle("only-diff", e.target.checked));
+    $("cmp-mask").addEventListener("change", () => { if (cmpLast) renderCompare(); });
     $("sess-term-add").addEventListener("click", () => addTerm("sessionTerms"));
     $("api-term-add").addEventListener("click", () => addTerm("apiTerms"));
     $("web-pattern").addEventListener("input", (e) => { splCfg.webApiPattern = e.target.value; onSplunkChange(); });
     $("web-label").addEventListener("input", (e) => { splCfg.webApiLabel = e.target.value; onSplunkChange(); });
     $("be-prefix").addEventListener("input", (e) => { splCfg.beApiPrefix = e.target.value; onSplunkChange(); });
+    $("apil-copyres").addEventListener("click", () => copyQuery($("apil-copyres"), $("apil-table"), apiListText));
     $("seq-copy").addEventListener("click", () => copyQuery($("seq-copy"), $("seq-uml"), lastUml));
     $("seq-copy2").addEventListener("click", () => copyQuery($("seq-copy2"), $("seq-uml"), lastUml));
     $("seq-download").addEventListener("click", () => {
@@ -1470,6 +1710,7 @@ function createTrace(o) {
     $("sess-copy").addEventListener("click", () => copyQuery($("sess-copy"), $("sess-query"), S.buildSessionQuery(qcfg())));
     renderTermList("sessionTerms");
     renderTermList("apiTerms");
+    renderTermList("compareTerms");
     $("web-pattern").value = splCfg.webApiPattern || "";
     $("web-label").value = splCfg.webApiLabel || "";
     $("be-prefix").value = splCfg.beApiPrefix == null ? "BE -> " : splCfg.beApiPrefix;

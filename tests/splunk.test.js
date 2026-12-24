@@ -161,7 +161,7 @@ assert.strictEqual(S.buildSessionQuery(sessCfg), [
   '(source="/var/sg/log/pods/spl-banking-*log" OR source="/var/my/log/pods/spl-banking-*log") earliest=-24h',
   '("APP-1" OR "APP-2")',
   "| spath path=traceId output=JsonTraceId",
-  '| rex field=_raw "\\[[^\\]]+\\]\\s+\\[(?<RawSessionId>[a-fA-F0-9]{32})\\]\\s+\\[(?<RawSpanId>[a-fA-F0-9]{16})\\]"',
+  '| rex field=_raw "\\[[^\\]]+\\]\\s+\\[(?<RawSessionId>[a-fA-F0-9]{32})\\]"',
   "| eval SessionId=coalesce(RawSessionId, JsonTraceId)",
   "| where isnotnull(SessionId)",
   "| dedup SessionId",
@@ -229,5 +229,30 @@ assert.strictEqual(S.buildApiListQuery(apiCfg, []), "");
 assert.strictEqual(S.buildApiListQuery(Object.assign({}, apiCfg, { sources: [] }), [SID1]), "");
 // The log extract pipeline is unchanged by the shared Country helper.
 assert.ok(S.buildQuery(apiCfg).includes('| eval Country=case(match(source,"/sg/"), "SG", match(source,"/my/"), "MY", true(), "Other")\n'));
+
+// Compare API query: the compare terms all must match; Session Ids from the selected entries.
+const cmpCfg = Object.assign({}, sessCfg, { compareTerms: ["Request body", " APP-1 ", ""] });
+assert.deepStrictEqual(S.DEFAULT_CONFIG.compareTerms, ["Request body"]);
+assert.strictEqual(S.buildCompareQuery(cmpCfg, ["0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"]), [
+  '(source="/var/sg/log/pods/spl-banking-*log" OR source="/var/my/log/pods/spl-banking-*log") earliest=-24h',
+  '"Request body" "APP-1"',
+  "| spath path=traceId output=JsonTraceId",
+  "| spath path=message output=JsonMessage",
+  '| rex field=_raw "\\[[^\\]]+\\]\\s+\\[(?<RawSessionId>[a-fA-F0-9]{32})\\]"',
+  "| eval SessionId=coalesce(RawSessionId, JsonTraceId)",
+  "| eval Message=coalesce(JsonMessage, _raw)",
+  "| where isnotnull(SessionId)",
+  '| where in(SessionId, "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210")',
+  "| table SessionId Message",
+].join("\n"));
+assert.ok(S.buildCompareQuery(cmpCfg, null).includes("| where in(SessionId, <Session Ids from the selected API entries>)\n"));
+// No JSON fields: raw line only.
+const cmpRaw = S.buildCompareQuery(Object.assign({}, cmpCfg, { jsonTraceField: "", jsonMessageField: "" }), ["0123456789abcdef0123456789abcdef"]);
+assert.ok(!cmpRaw.includes("spath"));
+assert.ok(cmpRaw.includes("| eval SessionId=RawSessionId\n| eval Message=_raw\n"));
+// Nothing to run: no term, no source, no Session Id.
+assert.strictEqual(S.buildCompareQuery(Object.assign({}, cmpCfg, { compareTerms: [" "] }), null), "");
+assert.strictEqual(S.buildCompareQuery(Object.assign({}, cmpCfg, { sources: [] }), null), "");
+assert.strictEqual(S.buildCompareQuery(cmpCfg, []), "");
 
 console.log("splunk.test.js: all passed");

@@ -93,7 +93,7 @@ button.primary .icon { width: 14px; height: 14px; fill: currentColor; stroke: no
 button.toggle { display: inline-flex; align-items: center; gap: 4px; }
 button.toggle .icon { width: 14px; height: 14px; transition: transform .15s; }
 button.toggle[aria-expanded="false"] .icon { transform: rotate(-90deg); }
-#results-card.collapsed .card-head, #issue-card.collapsed .card-head { margin-bottom: 0; }
+#results-card.collapsed .card-head, #issue-card.collapsed .card-head, #app-sess-card.collapsed .card-head { margin-bottom: 0; }
 .table-wrap[hidden] { display: none; }
 .table-wrap { overflow: auto; max-height: 520px; border: 1px solid var(--border); border-radius: 6px; }
 .results-table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -159,6 +159,19 @@ button.toggle[aria-expanded="false"] .icon { transform: rotate(-90deg); }
 .api-body.single { grid-template-columns: 1fr; }
 .sess-id { font-family: ui-monospace, Consolas, monospace; }
 .api-dir { white-space: nowrap; color: var(--muted); }
+th.pick, td.pick { width: 1%; text-align: center; }
+.cmp-table td, .cmp-table th { vertical-align: top; }
+.cmp-table td.sess-id { white-space: pre-wrap; word-break: break-all; }
+.cmp-table th.cmp-col { min-width: 180px; }
+.cmp-table th .hint { font-weight: 400; }
+.cmp-path { white-space: nowrap; color: var(--muted); }
+.cmp-table tr.cmp-diff td { background: rgba(234, 179, 8, .14); }
+.cmp-table tr.cmp-diff td.cmp-path { color: var(--text); font-weight: 600; }
+.cmp-table.only-diff tr.cmp-same { display: none; }
+.cmp-missing { font-style: italic; }
+.cmp-msgs { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 8px; }
+.cmp-msg h3 { font-size: 13px; margin: 0 0 4px; }
+.cmp-msg pre { max-height: 420px; overflow: auto; }
 .seq-preview { overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text); margin-top: 6px; }
 .seq-preview svg { display: block; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .seq-box { fill: var(--bg); stroke: var(--accent); }

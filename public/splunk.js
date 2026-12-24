@@ -13,6 +13,7 @@
     terms: [""], // extra search terms (e.g. the Session ID); each is quoted, all must match (AND)
     sessionTerms: [""], // Session Id search (Application Trace): each is quoted, any can match (OR)
     apiTerms: ["/api", "URI"], // API list search (Application Trace): each is quoted, all must match
+    compareTerms: ["Request body"], // Compare API search (Application Trace): each is quoted, all must match
     webApiPattern: "^/aa/bb/api/", // API list: regex on API; a match gets webApiLabel,
     webApiLabel: "WEB -> BE",      // else beApiPrefix + the service name in capitals
     beApiPrefix: "BE -> ",         // kept as typed ("" = the service name only)
@@ -253,7 +254,7 @@
     const traceField = String(config.jsonTraceField || "").trim();
     const p = [search, terms.length === 1 ? quote(terms[0]) : "(" + terms.map(quote).join(" OR ") + ")"];
     if (traceField) p.push("| spath path=" + spathPath(traceField) + " output=JsonTraceId");
-    p.push('| rex field=_raw "' + sessionIdRex(config) + '"');
+    p.push('| rex field=_raw "' + sessionIdRex(config, true) + '"');
     p.push("| eval SessionId=" + (traceField ? "coalesce(RawSessionId, JsonTraceId)" : "RawSessionId"));
     p.push("| where isnotnull(SessionId)");
     p.push("| dedup SessionId");
@@ -303,6 +304,30 @@
     return p.join("\n");
   }
 
+  /*
+   * Compare API (Application Trace): the log messages of the given sessions that contain all
+   * the compare terms. sessionIds null = a placeholder for display.
+   * Empty when no source is selected, no term is given (or sessionIds is an empty list).
+   */
+  const COMPARE_PLACEHOLDER = "<Session Ids from the selected API entries>";
+  function buildCompareQuery(config, sessionIds) {
+    const terms = activeTerms({ terms: config.compareTerms });
+    if (!activeSources(config).length || !terms.length || (sessionIds && !sessionIds.length)) return "";
+    const search = buildSearch(Object.assign({}, config, { terms: [] }));
+    const traceField = String(config.jsonTraceField || "").trim();
+    const msgField = String(config.jsonMessageField || "").trim();
+    const p = [search, terms.map(quote).join(" ")];
+    if (traceField) p.push("| spath path=" + spathPath(traceField) + " output=JsonTraceId");
+    if (msgField) p.push("| spath path=" + spathPath(msgField) + " output=JsonMessage");
+    p.push('| rex field=_raw "' + sessionIdRex(config, true) + '"');
+    p.push("| eval SessionId=" + (traceField ? "coalesce(RawSessionId, JsonTraceId)" : "RawSessionId"));
+    p.push("| eval Message=" + (msgField ? "coalesce(JsonMessage, _raw)" : "_raw"));
+    p.push("| where isnotnull(SessionId)");
+    p.push("| where in(SessionId, " + (sessionIds ? sessionIds.map(quote).join(", ") : COMPARE_PLACEHOLDER) + ")");
+    p.push("| table SessionId Message");
+    return p.join("\n");
+  }
+
   // Parse a Splunk URL; returns a URL object for http(s) with a host, else null.
   function checkUrl(value) {
     try {
@@ -317,7 +342,7 @@
     return JSON.parse(JSON.stringify(obj));
   }
 
-  const api = { DEFAULT_CONFIG, quote, activeRows, activeSources, activeTerms, buildSearch, buildPipeline, buildQuery, buildUriQuery, buildPerfQuery, buildSessionQuery, buildApiListQuery, splunkTime, rangeProblem, checkUrl, clone };
+  const api = { DEFAULT_CONFIG, quote, activeRows, activeSources, activeTerms, buildSearch, buildPipeline, buildQuery, buildUriQuery, buildPerfQuery, buildSessionQuery, buildApiListQuery, buildCompareQuery, splunkTime, rangeProblem, checkUrl, clone };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OAOZSplunk = api;
 })(typeof window !== "undefined" ? window : this);

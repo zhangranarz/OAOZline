@@ -569,7 +569,69 @@
     return null;
   }
 
-  const api = { parseLine, parseEvents, normLevel, formatBody, mapUris, joinCalls, apiSequence, statusClass, perfRows, perfStats, epochMs };
+  /*
+   * Compare API: the JSON body of a log message, e.g. "[AUDIT] Request body: {...}" or a whole
+   * raw log line. Returns { text, body } (text = the words before the body), body "" when none.
+   */
+  function messageBody(msg) {
+    let m = String(msg == null ? "" : msg).trim();
+    const line = parseLine(m);
+    if (line) m = line.message;
+    m = core(m);
+    const named = bodyOf(m);
+    let start = named ? m.lastIndexOf(named.body) : -1;
+    if (start < 0 || !/^[[{]/.test(m.slice(start))) start = m.search(/[[{]/);
+    const end = Math.max(m.lastIndexOf("}"), m.lastIndexOf("]")); // drops text after the JSON, e.g. "{...}_"
+    if (start < 0 || end <= start) return { text: m, body: "" };
+    return { text: m.slice(0, start).trim().replace(/\s*:$/, ""), body: m.slice(start, end + 1) };
+  }
+
+  // Parse a logged body as JSON (with the same quote repair as formatBody); null when it is not JSON.
+  function parseJson(s) {
+    s = String(s || "").trim();
+    if (!s || (s[0] !== "{" && s[0] !== "[")) return null;
+    try { return JSON.parse(s); } catch (e) { /* try repair */ }
+    try { return JSON.parse(s.replace(/:\s*"\{/g, ":{").replace(/\}"(?=\s*[,}\]])/g, "}")); } catch (e) { return null; }
+  }
+
+  // Leaf values by path: {"a":{"b":[1,{"c":2}]}} -> { "a.b[0]": 1, "a.b[1].c": 2 }.
+  function flatten(v, path, out) {
+    if (Array.isArray(v)) {
+      if (!v.length) out[path || "(body)"] = "[]";
+      v.forEach((x, i) => flatten(x, path + "[" + i + "]", out));
+    } else if (v && typeof v === "object") {
+      const keys = Object.keys(v);
+      if (!keys.length) out[path || "(body)"] = "{}";
+      for (const k of keys) flatten(v[k], path ? path + "." + k : k, out);
+    } else {
+      out[path || "(body)"] = typeof v === "string" ? v : JSON.stringify(v);
+    }
+    return out;
+  }
+
+  /*
+   * Field-by-field comparison of bodies (JSON text). Returns
+   * { json: [bool per body], rows: [{ path, values: [string | undefined per body], same }] }
+   * with the paths in first-seen order; same = every body has the field with the same value.
+   */
+  function compareBodies(bodies) {
+    const flat = bodies.map((b) => {
+      const v = parseJson(b);
+      return v == null ? null : flatten(v, "", {});
+    });
+    const paths = [];
+    const seen = new Set();
+    for (const f of flat) for (const k of Object.keys(f || {})) if (!seen.has(k)) { seen.add(k); paths.push(k); }
+    const rows = paths.map((path) => {
+      const values = flat.map((f) => (f && Object.prototype.hasOwnProperty.call(f, path) ? f[path] : undefined));
+      // Only the JSON bodies are compared; a missing field is a difference.
+      const vals = values.filter((x, i) => flat[i]);
+      return { path, values, same: vals.every((x) => x !== undefined && x === vals[0]) };
+    });
+    return { json: flat.map((f) => f != null), rows };
+  }
+
+  const api = { parseLine, parseEvents, normLevel, formatBody, mapUris, joinCalls, apiSequence, messageBody, parseJson, compareBodies, statusClass, perfRows, perfStats, epochMs };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OAOZTrace = api;
 })(typeof window !== "undefined" ? window : this);
