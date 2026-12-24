@@ -549,25 +549,50 @@ const seq = T.apiSequence([
 assert.strictEqual(seq.uml, [
   "@startuml",
   "autonumber",
+  "skinparam maxMessageSize 60",
   'participant "WEB" as P1',
   'participant "BE" as P2',
   'participant "CARDSVC" as P3',
   'participant "Caller" as P4',
   "participant \"say 'hi'\" as P5",
   "",
-  "== Session s1 ==",
+  "== Session 1 · apply ==",
   "P1 -> P2 : /aa/bb/api/apply",
   "P2 -> P3 : /cardsvc/v1/check",
+  "P3 --> P2 : /cardsvc/v1/check",
+  "P2 --> P1 : /aa/bb/api/apply",
   "P4 -> P3 : (no API)",
+  "P3 --> P4 : (no API)",
   "P5 -> P2 : /x y",
-  "== Session s2 ==",
+  "P2 --> P5 : /x y",
+  "== Session 2 · status ==",
   "P1 -> P2 : /aa/bb/api/status",
+  "P2 --> P1 : /aa/bb/api/status",
   "@enduml",
 ].join("\n"));
 assert.deepStrictEqual(seq.participants, ["WEB", "BE", "CARDSVC", "Caller", 'say "hi"']);
-assert.deepStrictEqual(seq.steps[0], { divider: "Session s1" });
+assert.deepStrictEqual(seq.steps[0], { divider: "Session 1 · apply" });
 assert.deepStrictEqual(seq.steps[1], { from: "WEB", to: "BE", label: "/aa/bb/api/apply" });
-assert.strictEqual(seq.steps.length, 7);
-assert.strictEqual(T.apiSequence([]).uml, "@startuml\nautonumber\n@enduml");
+assert.deepStrictEqual(seq.steps[3], { from: "CARDSVC", to: "BE", label: "/cardsvc/v1/check", response: true });
+assert.strictEqual(seq.steps.length, 12);
+// Nested calls: BE calls two services while WEB -> BE is open; WEB's next call closes it.
+const nest = T.apiSequence(["WEB -> BE:/a", "BE -> CARD:/c", "BE -> LIMIT:/l", "WEB -> BE:/b"]
+  .map((x) => ({ SessionId: "s", Direction: x.split(":")[0], API: x.split(":")[1] })));
+assert.deepStrictEqual(nest.uml.split("\n").slice(9), [
+  "P1 -> P2 : /a", "P2 -> P3 : /c", "P3 --> P2 : /c", "P2 -> P4 : /l", "P4 --> P2 : /l",
+  "P2 --> P1 : /a", "P1 -> P2 : /b", "P2 --> P1 : /b", "@enduml",
+]);
+assert.strictEqual(T.apiSequence([]).uml, "@startuml\nautonumber\nskinparam maxMessageSize 60\n@enduml");
+
+// Session dividers: number + the first API's last part that is not an id; no Session Ids shown.
+const names = T.apiSequence([
+  { SessionId: "a", Direction: "WEB -> BE", API: "/api/v1/customers/12345?x=1" },
+  { SessionId: "b", Direction: "WEB -> BE", API: "/api/orders/0123456789abcdef/" },
+  { SessionId: "c", Direction: "WEB -> BE", API: "/123/456" },
+  { SessionId: "d", Direction: "WEB -> BE", API: "/api/items/123e4567-e89b-12d3-a456-426614174000" },
+]);
+assert.deepStrictEqual(names.steps.filter((x) => x.divider).map((x) => x.divider),
+  ["Session 1 · customers", "Session 2 · orders", "Session 3", "Session 4 · items"]);
+assert.ok(!names.uml.includes("== Session a") && !seq.uml.includes("s1"));
 
 console.log("trace.test.js: all passed");

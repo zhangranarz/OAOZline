@@ -171,7 +171,10 @@ function buildSessionSearch(panel) {
     '  <div id="app-seq-wrap" hidden>' +
     '    <p class="hint">Preview drawn in this page (not sent anywhere). For the PlantUML picture, paste the source below into your PlantUML tool.</p>' +
     '    <div id="app-seq-preview" class="seq-preview"></div>' +
-    '    <label for="app-seq-uml" class="spaced">PlantUML</label>' +
+    '    <div class="card-head spaced">' +
+    '      <label for="app-seq-uml">PlantUML</label>' +
+    '      <button id="app-seq-copy2" class="ghost" type="button">Copy</button>' +
+    '    </div>' +
     '    <pre id="app-seq-uml" class="query" tabindex="0"></pre>' +
     '  </div>' +
     '</div>';
@@ -330,19 +333,53 @@ async function splunkSearch(query, password) {
  * Draws T.apiSequence(...) as SVG in the page: participants across the top (and bottom),
  * one numbered arrow per call, a dashed divider per session.
  */
+// Split text into lines of at most max characters, breaking after / ? & . - _ = or a space
+// where possible (else mid-word). Nothing is cut off.
+function wrapText(text, max) {
+  const lines = [];
+  let rest = String(text);
+  while (rest.length > max) {
+    let cut = -1;
+    for (let k = max; k > Math.floor(max / 3); k--) {
+      if ("/?&.-_= ".includes(rest[k - 1])) { cut = k; break; }
+    }
+    if (cut === -1) cut = max;
+    lines.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  lines.push(rest);
+  return lines;
+}
+
 function sequenceSvg(sq) {
   const NS = "http://www.w3.org/2000/svg";
   const COL = 190, PAD = 16, HEAD = 34, ROW = 30, GAP = 14;
   const n = sq.participants.length;
-  const width = PAD * 2 + n * COL;
+  const width = PAD * 2 + n * COL + (sq.steps.some((st) => !st.divider && st.from === st.to) ? 300 : 0);
+  const LINE = 14, CHAR = 7.2; // label line height and character width (12px monospace)
   const bodyTop = PAD + HEAD + GAP;
-  const height = bodyTop + sq.steps.length * ROW + GAP + HEAD + PAD;
+  // Each message's label is wrapped to the space between its lifelines; its row grows to fit.
+  const idx = (name) => sq.participants.indexOf(name);
+  const rows = sq.steps.map((st) => {
+    if (st.divider) return { h: ROW };
+    const i = idx(st.from), j = idx(st.to);
+    const max = i === j ? 40 : Math.max(12, Math.floor((Math.abs(j - i) * COL - 16) / CHAR));
+    return { lines: wrapText(st.label, max), h: 0 };
+  });
+  let num = 0;
+  rows.forEach((r, k) => {
+    if (!r.lines) return;
+    num++;
+    r.lines[0] = num + ". " + r.lines[0];
+    r.h = Math.max(ROW, r.lines.length * LINE + 16);
+  });
+  const height = bodyTop + rows.reduce((a, r) => a + r.h, 0) + GAP + HEAD + PAD;
   const svg = document.createElementNS(NS, "svg");
   svg.setAttribute("width", width);
   svg.setAttribute("height", height);
   svg.setAttribute("viewBox", "0 0 " + width + " " + height);
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "Sequence diagram of " + sq.steps.filter((x) => !x.divider).length + " API calls");
+  svg.setAttribute("aria-label", "Sequence diagram of " + sq.steps.filter((x) => !x.divider && !x.response).length + " API calls");
   const add = (tag, attrs, text) => {
     const e = document.createElementNS(NS, tag);
     for (const k in attrs) e.setAttribute(k, attrs[k]);
@@ -368,9 +405,12 @@ function sequenceSvg(sq) {
   sq.participants.forEach((p, i) => add("line", { x1: x(i), y1: PAD + HEAD, x2: x(i), y2: height - PAD - HEAD, class: "seq-life" }));
   heads(PAD);
   heads(height - PAD - HEAD);
-  let num = 0;
+  let top = bodyTop;
   sq.steps.forEach((st, k) => {
-    const y = bodyTop + k * ROW + ROW / 2;
+    const row = rows[k];
+    const rowTop = top;
+    top += row.h;
+    const y = rowTop + row.h / 2;
     if (st.divider) {
       add("line", { x1: PAD, y1: y, x2: width - PAD, y2: y, class: "seq-div" });
       const label = fit(st.divider, 60);
@@ -378,18 +418,29 @@ function sequenceSvg(sq) {
       add("text", { x: width / 2, y: y + 4, "text-anchor": "middle", class: "seq-divtext" }, label);
       return;
     }
-    num++;
-    const i = sq.participants.indexOf(st.from), j = sq.participants.indexOf(st.to);
-    const text = num + ". " + st.label;
+    const i = idx(st.from), j = idx(st.to);
+    const cls = "seq-msg" + (st.response ? " seq-resp" : "");
+    const arrowY = rowTop + row.h - 8;
+    // Label lines stacked just above the arrow (or beside a call to itself).
+    const label = (lx, anchor, lastY) => {
+      const t = add("text", { x: lx, y: lastY - (row.lines.length - 1) * LINE, "text-anchor": anchor, class: "seq-label" });
+      row.lines.forEach((ln, n) => {
+        const span = document.createElementNS(NS, "tspan");
+        span.setAttribute("x", lx);
+        if (n) span.setAttribute("dy", LINE);
+        span.textContent = ln;
+        t.appendChild(span);
+      });
+      return t;
+    };
     if (i === j) {
-      add("path", { d: "M" + x(i) + " " + (y - 6) + " h28 v12 h-28", class: "seq-msg", "marker-end": "url(#seq-arrow)" });
-      add("text", { x: x(i) + 34, y: y + 4, class: "seq-label" }, fit(text, 40));
+      add("path", { d: "M" + x(i) + " " + (arrowY - 12) + " h28 v12 h-28", class: cls, "marker-end": "url(#seq-arrow)" });
+      label(x(i) + 34, "start", arrowY - 2);
       return;
     }
-    add("line", { x1: x(i), y1: y + 4, x2: x(j), y2: y + 4, class: "seq-msg", "marker-end": "url(#seq-arrow)" });
-    const span = Math.abs(j - i) * COL;
-    const t = add("text", { x: (x(i) + x(j)) / 2, y: y - 2, "text-anchor": "middle", class: "seq-label" }, fit(text, Math.max(12, Math.floor(span / 7))));
-    t.appendChild(Object.assign(document.createElementNS(NS, "title"), { textContent: st.from + " -> " + st.to + " : " + st.label }));
+    add("line", { x1: x(i), y1: arrowY, x2: x(j), y2: arrowY, class: cls, "marker-end": "url(#seq-arrow)" });
+    const t = label((x(i) + x(j)) / 2, "middle", arrowY - 6);
+    t.appendChild(Object.assign(document.createElementNS(NS, "title"), { textContent: st.from + (st.response ? " --> " : " -> ") + st.to + " : " + st.label + (st.response ? " (response)" : "") }));
   });
   return svg;
 }
@@ -1309,7 +1360,7 @@ function createTrace(o) {
       $("seq-empty").hidden = has;
       $("seq-wrap").hidden = !has;
       $("seq-copy").hidden = $("seq-download").hidden = !has;
-      $("seq-info").textContent = has ? sq.steps.filter((x) => !x.divider).length + " calls · " +
+      $("seq-info").textContent = has ? sq.steps.filter((x) => !x.divider && !x.response).length + " calls · " +
         sq.participants.length + " participants" : "";
       $("seq-uml").textContent = lastUml;
       $("seq-preview").textContent = "";
@@ -1406,6 +1457,7 @@ function createTrace(o) {
     $("web-label").addEventListener("input", (e) => { splCfg.webApiLabel = e.target.value; onSplunkChange(); });
     $("be-prefix").addEventListener("input", (e) => { splCfg.beApiPrefix = e.target.value; onSplunkChange(); });
     $("seq-copy").addEventListener("click", () => copyQuery($("seq-copy"), $("seq-uml"), lastUml));
+    $("seq-copy2").addEventListener("click", () => copyQuery($("seq-copy2"), $("seq-uml"), lastUml));
     $("seq-download").addEventListener("click", () => {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([lastUml + "\n"], { type: "text/plain" }));

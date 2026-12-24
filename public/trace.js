@@ -452,9 +452,12 @@
   /*
    * Sequence diagram from the API list rows (Application Trace): [{ Sequence, _time, Country,
    * SessionId, Direction, API }] in log order. Direction "A -> B" is an arrow from A to B
-   * labelled with the API; "B" alone is an arrow from "Caller". Sessions are kept together, in
-   * the order they first appear, each under a divider.
-   * Returns { uml (PlantUML text), participants: [name], steps: [{ divider } | { from, to, label }] }.
+   * labelled with the API; "B" alone is an arrow from "Caller". Each call gets a dashed response
+   * arrow back, placed where the call ends (after the calls its target makes). Sessions are kept
+   * together, in the order they first appear, each under a divider "Session <n> · <first API name>"
+   * (no Session Ids in the diagram).
+   * Returns { uml (PlantUML text), participants: [name],
+   *   steps: [{ divider } | { from, to, label, response? }] }.
    */
   function apiSequence(rows) {
     const val = (r, k) => {
@@ -475,21 +478,47 @@
     };
     const steps = [];
     const body = [];
-    for (const sid of order) {
-      const divider = "Session " + (sid || "(no Session Id)");
+    // A short name for a session: the last part of its first API path that is not an id
+    // (numbers, long hex, UUID), e.g. "/aa/bb/api/apply?x=1" -> "apply".
+    const apiName = (api) => {
+      const parts = String(api || "").split(/[?#]/)[0].split("/").filter(Boolean);
+      for (let k = parts.length - 1; k >= 0; k--) {
+        const p = parts[k];
+        if (!/^\d+$/.test(p) && !/^[0-9a-f]{12,}$/i.test(p) && !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(p)) return p;
+      }
+      return "";
+    };
+    order.forEach((sid, n) => {
+      const name = apiName(val(bySession.get(sid)[0], "API"));
+      const divider = "Session " + (n + 1) + (name ? " · " + name : "");
       steps.push({ divider });
       body.push("== " + divider + " ==");
+      // Calls still open (their target may call further). A new call from X first returns
+      // the open calls made after the one into X; the session's end returns all of them.
+      const open = [];
+      const respond = (c) => {
+        steps.push({ from: c.to, to: c.from, label: c.label, response: true });
+        body.push(alias(c.to) + " --> " + alias(c.from) + " : " + c.label);
+      };
       for (const r of bySession.get(sid)) {
         const dir = val(r, "Direction");
         const m = /^(.*?)\s*->\s*(.*)$/.exec(dir);
         const from = (m ? m[1] : "").trim() || "Caller";
         const to = (m ? m[2] : dir).trim() || "Service";
         const label = val(r, "API") || "(no API)";
+        if (open.some((c) => c.to === from)) {
+          while (open[open.length - 1].to !== from) respond(open.pop());
+        } else {
+          while (open.length) respond(open.pop());
+        }
         steps.push({ from, to, label });
         body.push(alias(from) + " -> " + alias(to) + " : " + label);
+        open.push({ from, to, label });
       }
-    }
-    const uml = ["@startuml", "autonumber"]
+      while (open.length) respond(open.pop());
+    });
+    // maxMessageSize: PlantUML wraps long API labels instead of making the picture very wide.
+    const uml = ["@startuml", "autonumber", "skinparam maxMessageSize 60"]
       .concat(participants.map((p, i) => 'participant "' + p.replace(/"/g, "'") + '" as P' + (i + 1)))
       .concat(body.length ? [""] : [], body, ["@enduml"]);
     return { uml: uml.join("\n"), participants, steps };
