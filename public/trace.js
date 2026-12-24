@@ -449,6 +449,52 @@
     return { calls: out, mapped };
   }
 
+  /*
+   * Sequence diagram from the API list rows (Application Trace): [{ Sequence, _time, Country,
+   * SessionId, Direction, API }] in log order. Direction "A -> B" is an arrow from A to B
+   * labelled with the API; "B" alone is an arrow from "Caller". Sessions are kept together, in
+   * the order they first appear, each under a divider.
+   * Returns { uml (PlantUML text), participants: [name], steps: [{ divider } | { from, to, label }] }.
+   */
+  function apiSequence(rows) {
+    const val = (r, k) => {
+      const v = r ? (Array.isArray(r[k]) ? r[k][0] : r[k]) : "";
+      return v == null ? "" : String(v).replace(/[\r\n]+/g, " ").trim();
+    };
+    const order = [];
+    const bySession = new Map();
+    for (const r of rows || []) {
+      const sid = val(r, "SessionId");
+      if (!bySession.has(sid)) { bySession.set(sid, []); order.push(sid); }
+      bySession.get(sid).push(r);
+    }
+    const participants = [];
+    const alias = (name) => {
+      if (!participants.includes(name)) participants.push(name);
+      return "P" + (participants.indexOf(name) + 1);
+    };
+    const steps = [];
+    const body = [];
+    for (const sid of order) {
+      const divider = "Session " + (sid || "(no Session Id)");
+      steps.push({ divider });
+      body.push("== " + divider + " ==");
+      for (const r of bySession.get(sid)) {
+        const dir = val(r, "Direction");
+        const m = /^(.*?)\s*->\s*(.*)$/.exec(dir);
+        const from = (m ? m[1] : "").trim() || "Caller";
+        const to = (m ? m[2] : dir).trim() || "Service";
+        const label = val(r, "API") || "(no API)";
+        steps.push({ from, to, label });
+        body.push(alias(from) + " -> " + alias(to) + " : " + label);
+      }
+    }
+    const uml = ["@startuml", "autonumber"]
+      .concat(participants.map((p, i) => 'participant "' + p.replace(/"/g, "'") + '" as P' + (i + 1)))
+      .concat(body.length ? [""] : [], body, ["@enduml"]);
+    return { uml: uml.join("\n"), participants, steps };
+  }
+
   // "200 OK" -> "2xx" etc., for colouring and counts.
   function statusClass(status) {
     const m = /^\s*(\d)\d\d\b/.exec(String(status || ""));
@@ -494,7 +540,7 @@
     return null;
   }
 
-  const api = { parseLine, parseEvents, normLevel, formatBody, mapUris, joinCalls, statusClass, perfRows, perfStats, epochMs };
+  const api = { parseLine, parseEvents, normLevel, formatBody, mapUris, joinCalls, apiSequence, statusClass, perfRows, perfStats, epochMs };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OAOZTrace = api;
 })(typeof window !== "undefined" ? window : this);

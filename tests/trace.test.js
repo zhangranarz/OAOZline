@@ -538,4 +538,36 @@ assert.strictEqual(nb.calls[0].uri, "");
 // A plain "Response body:" line keeps its text as logged.
 assert.strictEqual(T.parseEvents([{ Message: "Response body: {\"a\":1}_" }]).calls[0].response.body, "{\"a\":1}_");
 
+// Sequence diagram from the API list rows: participants from Direction, sessions kept together.
+const seq = T.apiSequence([
+  { Sequence: "1", SessionId: "s1", Direction: "WEB -> BE", API: "/aa/bb/api/apply" },
+  { Sequence: "2", SessionId: "s2", Direction: ["WEB -> BE"], API: "/aa/bb/api/status" },
+  { Sequence: "3", SessionId: "s1", Direction: "BE -> CARDSVC", API: "/cardsvc/v1/check" },
+  { Sequence: "4", SessionId: "s1", Direction: "CARDSVC", API: "" },
+  { Sequence: "5", SessionId: "s1", Direction: 'say "hi" -> BE', API: "/x\ny" },
+]);
+assert.strictEqual(seq.uml, [
+  "@startuml",
+  "autonumber",
+  'participant "WEB" as P1',
+  'participant "BE" as P2',
+  'participant "CARDSVC" as P3',
+  'participant "Caller" as P4',
+  "participant \"say 'hi'\" as P5",
+  "",
+  "== Session s1 ==",
+  "P1 -> P2 : /aa/bb/api/apply",
+  "P2 -> P3 : /cardsvc/v1/check",
+  "P4 -> P3 : (no API)",
+  "P5 -> P2 : /x y",
+  "== Session s2 ==",
+  "P1 -> P2 : /aa/bb/api/status",
+  "@enduml",
+].join("\n"));
+assert.deepStrictEqual(seq.participants, ["WEB", "BE", "CARDSVC", "Caller", 'say "hi"']);
+assert.deepStrictEqual(seq.steps[0], { divider: "Session s1" });
+assert.deepStrictEqual(seq.steps[1], { from: "WEB", to: "BE", label: "/aa/bb/api/apply" });
+assert.strictEqual(seq.steps.length, 7);
+assert.strictEqual(T.apiSequence([]).uml, "@startuml\nautonumber\n@enduml");
+
 console.log("trace.test.js: all passed");

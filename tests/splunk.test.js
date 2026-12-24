@@ -149,4 +149,85 @@ assert.strictEqual(S.checkUrl("h:8089"), null);
 assert.strictEqual(S.checkUrl("ftp://h"), null);
 assert.strictEqual(S.checkUrl(""), null);
 
+// Session Id list (Application Trace): sources, time range, terms OR-ed, SessionId per row.
+const sessCfg = Object.assign(S.clone(S.DEFAULT_CONFIG), {
+  sources: [
+    { enabled: true, country: "SG", source: "/var/sg/log/pods/spl-banking-*log", pattern: "/sg/", raw: true },
+    { enabled: true, country: "MY", source: "/var/my/log/pods/spl-banking-*log", pattern: "/my/", raw: true },
+  ],
+  sessionTerms: ["APP-1", " \"APP-2\" ", ""],
+});
+assert.strictEqual(S.buildSessionQuery(sessCfg), [
+  '(source="/var/sg/log/pods/spl-banking-*log" OR source="/var/my/log/pods/spl-banking-*log") earliest=-24h',
+  '("APP-1" OR "APP-2")',
+  "| spath path=traceId output=JsonTraceId",
+  '| rex field=_raw "\\[[^\\]]+\\]\\s+\\[(?<RawSessionId>[a-fA-F0-9]{32})\\]\\s+\\[(?<RawSpanId>[a-fA-F0-9]{16})\\]"',
+  "| eval SessionId=coalesce(RawSessionId, JsonTraceId)",
+  "| where isnotnull(SessionId)",
+  "| dedup SessionId",
+  "| table SessionId",
+].join("\n"));
+// One term: no brackets. No JSON trace field: SessionId from the raw line only. App name escaped.
+const one = S.buildSessionQuery(Object.assign({}, sessCfg, { sessionTerms: ["APP-1"], jsonTraceField: "", rawApp: "Demo.App" }));
+assert.ok(one.split("\n")[1] === '"APP-1"');
+assert.ok(!one.includes("spath"));
+assert.ok(one.includes("| eval SessionId=RawSessionId\n"));
+assert.ok(one.includes('"\\[Demo\\.App\\]\\s+'));
+// No term or no source: no query.
+assert.strictEqual(S.buildSessionQuery(Object.assign({}, sessCfg, { sessionTerms: [" "] })), "");
+assert.strictEqual(S.buildSessionQuery(Object.assign({}, sessCfg, { sources: [] })), "");
+// The log extract query still has the same session-id rex.
+assert.ok(S.buildQuery(sessCfg).includes('| rex field=_raw "\\[[^\\]]+\\]\\s+\\[(?<RawSessionId>'));
+
+// API list (Application Trace): API calls of the given sessions, with Direction.
+const apiCfg = Object.assign(S.clone(sessCfg), {
+  sources: [
+    { enabled: true, country: "SG", source: "/var/sg/log/pods/spl-banking-*log", pattern: "/sg/", raw: true },
+    { enabled: true, country: "MY", source: "/var/my/log/pods/spl-banking-*log", pattern: "/my/", raw: false },
+  ],
+});
+const SID1 = "0123456789abcdef0123456789abcdef", SID2 = "fedcba9876543210fedcba9876543210";
+assert.strictEqual(S.buildApiListQuery(apiCfg, [SID1, SID2]), [
+  '(source="/var/sg/log/pods/spl-banking-*log" OR source="/var/my/log/pods/spl-banking-*log") earliest=-24h',
+  '"/api" "URI"',
+  '| eval Country=case(match(source,"/sg/"), "SG", match(source,"/my/"), "MY", true(), "Other")',
+  "| spath path=traceId output=JsonTraceId",
+  "| spath path=sequence output=LogSequence",
+  "| spath path=message output=JsonMessage",
+  '| rex field=_raw "\\[[^\\]]+\\]\\s+\\[(?<RawSessionId>[a-fA-F0-9]{32})\\]"',
+  "| eval SessionId=coalesce(RawSessionId, JsonTraceId)",
+  "| eval Message=coalesce(JsonMessage, _raw)",
+  '| rex field=_raw "(?i)\\bURI\\s*:\\s*(?<URI>https?://[^\\s\\]\\}\\"]+)"',
+  '| rex field=URI "^https?://[^/]+(?<API>/[^?#]+)"',
+  '| rex field=API "^/(?<ServiceName>[^/]+)"',
+  '| eval Direction=if(match(API, "^/aa/bb/api/"), "WEB -> BE", "BE -> " . upper(ServiceName))',
+  "| where isnotnull(SessionId) AND isnotnull(API)",
+  '| eval SortSequence=if(Country="MY", tonumber(LogSequence), null())',
+  '| where in(SessionId, "' + SID1 + '", "' + SID2 + '")',
+  "| sort 0 _time SortSequence source _cd",
+  "| streamstats count as Sequence",
+  "| table Sequence _time Country SessionId Direction API",
+].join("\n"));
+// All raw: no sequence sort. No web pattern: every call is "BE -> <SERVICE>". Placeholder for display.
+const rawApi = S.buildApiListQuery(Object.assign({}, sessCfg, { webApiPattern: " " }), null);
+assert.ok(!rawApi.includes("SortSequence") && !rawApi.includes("LogSequence"));
+assert.ok(rawApi.includes('| eval Direction="BE -> " . upper(ServiceName)\n'));
+assert.ok(rawApi.includes("| where in(SessionId, <Session Ids from the first query>)\n| sort 0 _time source _cd"));
+// The direction label of web calls can be changed; blank falls back to "WEB -> BE".
+assert.ok(S.buildApiListQuery(Object.assign({}, apiCfg, { webApiLabel: "UI -> GATEWAY" }), [SID1])
+  .includes('| eval Direction=if(match(API, "^/aa/bb/api/"), "UI -> GATEWAY", "BE -> " . upper(ServiceName))\n'));
+assert.ok(S.buildApiListQuery(Object.assign({}, apiCfg, { webApiLabel: " " }), [SID1]).includes('"WEB -> BE", "BE -> "'));
+// The text before the service name can be changed too, or left out.
+assert.ok(S.buildApiListQuery(Object.assign({}, apiCfg, { beApiPrefix: "SVC: " }), [SID1])
+  .includes('"WEB -> BE", "SVC: " . upper(ServiceName))\n'));
+assert.ok(S.buildApiListQuery(Object.assign({}, apiCfg, { beApiPrefix: "" }), [SID1])
+  .includes('"WEB -> BE", upper(ServiceName))\n'));
+assert.ok(S.buildApiListQuery(Object.assign({}, apiCfg, { beApiPrefix: "", webApiPattern: "" }), [SID1])
+  .includes("| eval Direction=upper(ServiceName)\n"));
+// No session ids found, or no source: no query.
+assert.strictEqual(S.buildApiListQuery(apiCfg, []), "");
+assert.strictEqual(S.buildApiListQuery(Object.assign({}, apiCfg, { sources: [] }), [SID1]), "");
+// The log extract pipeline is unchanged by the shared Country helper.
+assert.ok(S.buildQuery(apiCfg).includes('| eval Country=case(match(source,"/sg/"), "SG", match(source,"/my/"), "MY", true(), "Other")\n'));
+
 console.log("splunk.test.js: all passed");

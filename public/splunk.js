@@ -11,6 +11,11 @@
     from: "", // custom range (earliest === "custom"): "YYYY-MM-DDTHH:MM[:SS]" as typed, Splunk user's time zone
     to: "",
     terms: [""], // extra search terms (e.g. the Session ID); each is quoted, all must match (AND)
+    sessionTerms: [""], // Session Id search (Application Trace): each is quoted, any can match (OR)
+    apiTerms: ["/api", "URI"], // API list search (Application Trace): each is quoted, all must match
+    webApiPattern: "^/aa/bb/api/", // API list: regex on API; a match gets webApiLabel,
+    webApiLabel: "WEB -> BE",      // else beApiPrefix + the service name in capitals
+    beApiPrefix: "BE -> ",         // kept as typed ("" = the service name only)
     // URI list query: base query + terms + uriTerms + uriPipeline
     uriEnabled: true,
     uriTerms: ["/api/", "URI"],
@@ -126,29 +131,48 @@
     return /^[\w.{}@-]+$/.test(p) ? p : quote(p);
   }
 
+  // SessionId / SpanId from the raw line "[<app>] [<32 hex>] [<16 hex>]", as the text inside
+  // a Splunk rex string (single backslashes kept, quotes escaped). rawApp blank = any app.
+  function sessionIdRex(config, noSpan) {
+    const app = String(config.rawApp || "").trim();
+    const appRe = app ? app.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "[^\\]]+";
+    const span = noSpan ? "" : "\\s+\\[(?<RawSpanId>[a-fA-F0-9]{16})\\]";
+    return ("\\[" + appRe + "\\]\\s+\\[(?<RawSessionId>[a-fA-F0-9]{32})\\]" + span).replace(/"/g, '\\"');
+  }
+
   /*
    * Analysis pipeline built from the country rows: tags each event with its Country,
    * takes the log line from _raw (raw rows) or from the JSON message field (JSON rows),
    * orders the events and numbers them. Empty when no source is selected.
    */
-  function buildPipeline(config) {
-    const rows = activeRows(config);
-    if (!rows.length) return "";
-    const label = (r) => r.country || r.source;
+  // "| eval Country=case(...)" from the country rows (pattern on source, else the source path).
+  const rowLabel = (r) => r.country || r.source;
+  function countryEval(rows) {
     const test = (r) => r.pattern
       ? "match(source," + quote(r.pattern) + ")"
       : "like(source," + quote(r.source.replace(/\*/g, "%")) + ")";
-    const p = ["| eval Country=case(" + rows.map((r) => test(r) + ", " + quote(label(r))).join(", ") + ', true(), "Other")'];
+    return "| eval Country=case(" + rows.map((r) => test(r) + ", " + quote(rowLabel(r))).join(", ") + ', true(), "Other")';
+  }
+
+  // Countries whose events are JSON (Raw message: No), and the eval test for them.
+  function jsonCountries(rows) {
+    const json = [];
+    rows.forEach((r) => { if (!r.raw && !json.includes(rowLabel(r))) json.push(rowLabel(r)); });
+    return json;
+  }
+  const isJsonTest = (json) => (json.length === 1 ? "Country=" + quote(json[0]) : "in(Country, " + json.map(quote).join(", ") + ")");
+
+  function buildPipeline(config) {
+    const rows = activeRows(config);
+    if (!rows.length) return "";
+    const label = rowLabel;
+    const p = [countryEval(rows)];
 
     const json = [];
     rows.forEach((r) => { if (!r.raw && !json.includes(label(r))) json.push(label(r)); });
     const traceField = String(config.jsonTraceField || "").trim();
     const spanField = String(config.jsonSpanField || "").trim();
-    // SessionId / SpanId from the raw line; the Splunk string keeps single backslashes.
-    const app = String(config.rawApp || "").trim();
-    const appRe = app ? app.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "[^\\]]+";
-    const idRex = ("\\[" + appRe + "\\]\\s+\\[(?<RawSessionId>[a-fA-F0-9]{32})\\]\\s+\\[(?<RawSpanId>[a-fA-F0-9]{16})\\]")
-      .replace(/"/g, '\\"');
+    const idRex = sessionIdRex(config);
     const levelField = String(config.jsonLevelField || "").trim();
     const ids = (withJson) => {
       if (withJson && traceField) p.push("| spath path=" + spathPath(traceField) + " output=JsonTraceId");
@@ -217,6 +241,68 @@
     return buildExtraQuery(config, "perfTerms", "perfPipeline");
   }
 
+  /*
+   * Session Id list (Application Trace): the search part (index, sources, time range), the
+   * session terms OR-ed on the next line, then SessionId from the raw line or the JSON trace
+   * field, one row per SessionId. Empty when no source is selected or no term is given.
+   */
+  function buildSessionQuery(config) {
+    const terms = activeTerms({ terms: config.sessionTerms });
+    if (!activeSources(config).length || !terms.length) return "";
+    const search = buildSearch(Object.assign({}, config, { terms: [] }));
+    const traceField = String(config.jsonTraceField || "").trim();
+    const p = [search, terms.length === 1 ? quote(terms[0]) : "(" + terms.map(quote).join(" OR ") + ")"];
+    if (traceField) p.push("| spath path=" + spathPath(traceField) + " output=JsonTraceId");
+    p.push('| rex field=_raw "' + sessionIdRex(config) + '"');
+    p.push("| eval SessionId=" + (traceField ? "coalesce(RawSessionId, JsonTraceId)" : "RawSessionId"));
+    p.push("| where isnotnull(SessionId)");
+    p.push("| dedup SessionId");
+    p.push("| table SessionId");
+    return p.join("\n");
+  }
+
+  /*
+   * API list (Application Trace): the API calls (URI lines) of the given sessions, in log
+   * order, with the API path and its direction. sessionIds null = a placeholder for display.
+   * Empty when no source is selected (or sessionIds is an empty list).
+   */
+  const SESSION_PLACEHOLDER = "<Session Ids from the first query>";
+  function buildApiListQuery(config, sessionIds) {
+    const rows = activeRows(config);
+    if (!rows.length || (sessionIds && !sessionIds.length)) return "";
+    const search = buildSearch(Object.assign({}, config, { terms: [] }));
+    const terms = activeTerms({ terms: config.apiTerms });
+    const traceField = String(config.jsonTraceField || "").trim();
+    const seqField = String(config.jsonSequenceField || "").trim();
+    const msgField = String(config.jsonMessageField || "").trim();
+    const json = jsonCountries(rows);
+    const p = [search];
+    if (terms.length) p.push(terms.map(quote).join(" "));
+    p.push(countryEval(rows));
+    if (traceField) p.push("| spath path=" + spathPath(traceField) + " output=JsonTraceId");
+    const bySeq = json.length && seqField;
+    if (bySeq) p.push("| spath path=" + spathPath(seqField) + " output=LogSequence");
+    if (msgField) p.push("| spath path=" + spathPath(msgField) + " output=JsonMessage");
+    p.push('| rex field=_raw "' + sessionIdRex(config, true) + '"');
+    p.push("| eval SessionId=" + (traceField ? "coalesce(RawSessionId, JsonTraceId)" : "RawSessionId"));
+    p.push("| eval Message=" + (msgField ? "coalesce(JsonMessage, _raw)" : "_raw"));
+    p.push('| rex field=_raw "(?i)\\bURI\\s*:\\s*(?<URI>https?://[^\\s\\]\\}\\"]+)"');
+    p.push('| rex field=URI "^https?://[^/]+(?<API>/[^?#]+)"');
+    p.push('| rex field=API "^/(?<ServiceName>[^/]+)"');
+    const web = String(config.webApiPattern || "").trim();
+    const webLabel = String(config.webApiLabel == null ? "WEB -> BE" : config.webApiLabel).trim() || "WEB -> BE";
+    const prefix = config.beApiPrefix == null ? "BE -> " : String(config.beApiPrefix);
+    const other = prefix ? quote(prefix) + " . upper(ServiceName)" : "upper(ServiceName)";
+    p.push("| eval Direction=" + (web ? "if(match(API, " + quote(web) + "), " + quote(webLabel) + ", " + other + ")" : other));
+    p.push("| where isnotnull(SessionId) AND isnotnull(API)");
+    if (bySeq) p.push("| eval SortSequence=if(" + isJsonTest(json) + ", tonumber(LogSequence), null())");
+    p.push("| where in(SessionId, " + (sessionIds ? sessionIds.map(quote).join(", ") : SESSION_PLACEHOLDER) + ")");
+    p.push(bySeq ? "| sort 0 _time SortSequence source _cd" : "| sort 0 _time source _cd");
+    p.push("| streamstats count as Sequence");
+    p.push("| table Sequence _time Country SessionId Direction API");
+    return p.join("\n");
+  }
+
   // Parse a Splunk URL; returns a URL object for http(s) with a host, else null.
   function checkUrl(value) {
     try {
@@ -231,7 +317,7 @@
     return JSON.parse(JSON.stringify(obj));
   }
 
-  const api = { DEFAULT_CONFIG, quote, activeRows, activeSources, activeTerms, buildSearch, buildPipeline, buildQuery, buildUriQuery, buildPerfQuery, splunkTime, rangeProblem, checkUrl, clone };
+  const api = { DEFAULT_CONFIG, quote, activeRows, activeSources, activeTerms, buildSearch, buildPipeline, buildQuery, buildUriQuery, buildPerfQuery, buildSessionQuery, buildApiListQuery, splunkTime, rangeProblem, checkUrl, clone };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OAOZSplunk = api;
 })(typeof window !== "undefined" ? window : this);
