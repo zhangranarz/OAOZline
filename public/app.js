@@ -20,14 +20,21 @@ function buildAppTrace() {
   };
   const panel = byId("panel-trace").cloneNode(true);
   fix(panel);
+  // Radio groups go by name: the copy needs its own, or it would share API Trace's.
+  panel.querySelectorAll('input[type="radio"][name]').forEach((r) => { r.name = P + r.name; });
   const sub = panel.querySelector('[data-group="trace"]');
   sub.dataset.group = "apptrace";
   sub.setAttribute("aria-label", "Application Trace");
   byId("panel-trace").after(panel);
 
   buildSessionSearch(panel);
-  // No Data Masking tab here: its panel stays in the page (hidden), API Trace's rules are used.
-  sub.querySelector('[data-tab="masking"]').remove();
+  // Data Masking lives on Setup and its rules are shared; a hidden copy of its panel keeps the
+  // trace code (which binds every control by id) working here.
+  const masking = byId("panel-masking").cloneNode(true);
+  fix(masking);
+  masking.hidden = true;
+  masking.removeAttribute("role");
+  panel.appendChild(masking);
   sub.querySelector('[data-tab="analysis"] span').textContent = "Application Analysis";
 
   const tab = byId("tab-trace").cloneNode(true);
@@ -55,16 +62,35 @@ function buildSessionSearch(panel) {
   const search = panel.querySelector("#app-panel-search");
   const old = search.querySelector(".card");
   old.hidden = true;
+  // The old card's Query Setup Hide/Show ids go to the new card's box (same code, own setting).
+  old.querySelector("#app-more-toggle").id = "app-more-toggle-old";
+  old.querySelector("#app-more-fields").id = "app-more-fields-old";
   const card = document.createElement("div");
   card.className = "card";
   card.innerHTML =
     '<h2>Session Search</h2>' +
     '<div>' +
-    '  <label id="app-sess-terms-label">Search terms <span class="hint">(each is added in "quotes", any can match)</span></label>' +
+    '  <label id="app-sess-terms-label">Search Terms</label>' +
     '  <ul id="app-sess-term-rows" class="term-list" aria-labelledby="app-sess-terms-label"></ul>' +
     '  <button id="app-sess-term-add" class="ghost" type="button">+ Add term</button>' +
     '</div>' +
     '<div class="sess-time"></div>' +
+    '<div class="run-row">' +
+    '  <button id="app-sess-run" class="primary" type="button">' +
+    '    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2.5"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
+    '    <span>Run in Splunk</span>' +
+    '  </button>' +
+    '</div>' +
+    '<p id="app-sess-msg" class="run-msg" role="status" hidden></p>' +
+    '<div class="uri-box spaced more-box">' +
+    '<div class="box-head">' +
+    '  <strong>Query Setup</strong>' +
+    '  <button id="app-more-toggle" class="ghost toggle small" type="button" aria-expanded="false" aria-controls="app-more-fields">' +
+    '    <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>' +
+    '    <span>Show</span>' +
+    '  </button>' +
+    '</div>' +
+    '<div id="app-more-fields" class="uri-fields" hidden>' +
     '<div class="uri-box spaced">' +
     '  <strong>API list</strong> <span class="hint">(second search: the API calls of the Session Ids found)</span>' +
     '  <label id="app-api-terms-label" class="spaced">API search terms <span class="hint">(each is added in "quotes", all must match)</span></label>' +
@@ -85,17 +111,19 @@ function buildSessionSearch(panel) {
     '</div>' +
     '<div class="uri-box spaced">' +
     '  <strong>Compare API</strong> <span class="hint">(tick API entries in the API List, then Compare API: the messages of their sessions)</span>' +
-    '  <label id="app-cmp-terms-label" class="spaced">Compare search terms <span class="hint">(each is added in "quotes", all must match)</span></label>' +
-    '  <ul id="app-cmp-term-rows" class="term-list" aria-labelledby="app-cmp-terms-label"></ul>' +
-    '  <button id="app-cmp-term-add" class="ghost" type="button">+ Add term</button>' +
+    '  <div class="fields spaced cmp-sides">' +
+    '    <div>' +
+    '      <label id="app-cmp-terms-label"><strong>Request</strong> search terms <span class="hint">(each is added in "quotes", all must match)</span></label>' +
+    '      <ul id="app-cmp-term-rows" class="term-list" aria-labelledby="app-cmp-terms-label"></ul>' +
+    '      <button id="app-cmp-term-add" class="ghost" type="button">+ Add term</button>' +
+    '    </div>' +
+    '    <div>' +
+    '      <label id="app-cmpr-terms-label"><strong>Response</strong> search terms <span class="hint">(each is added in "quotes", all must match)</span></label>' +
+    '      <ul id="app-cmpr-term-rows" class="term-list" aria-labelledby="app-cmpr-terms-label"></ul>' +
+    '      <button id="app-cmpr-term-add" class="ghost" type="button">+ Add term</button>' +
+    '    </div>' +
+    '  </div>' +
     '</div>' +
-    '<div class="run-row">' +
-    '  <button id="app-sess-run" class="primary" type="button">' +
-    '    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2.5"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
-    '    <span>Run in Splunk</span>' +
-    '  </button>' +
-    '</div>' +
-    '<p id="app-sess-msg" class="run-msg" role="status" hidden></p>' +
     '<div class="uri-box spaced">' +
     '  <div class="card-head">' +
     '    <label for="app-sess-query">Session Id query</label>' +
@@ -108,10 +136,17 @@ function buildSessionSearch(panel) {
     '  </div>' +
     '  <pre id="app-apil-query" class="query" tabindex="0"></pre>' +
     '  <div class="card-head spaced">' +
-    '    <label for="app-cmp-query">Compare API query <span class="hint">(the Session Ids of the ticked API entries are filled in when it runs)</span></label>' +
+    '    <label for="app-cmp-query">Compare Request query <span class="hint">(the Session Ids of the ticked API entries are filled in when it runs)</span></label>' +
     '    <button id="app-cmp-copy" class="ghost" type="button">Copy</button>' +
     '  </div>' +
     '  <pre id="app-cmp-query" class="query" tabindex="0"></pre>' +
+    '  <div class="card-head spaced">' +
+    '    <label for="app-cmpr-query">Compare Response query <span class="hint">(the Session Ids of the ticked API entries are filled in when it runs)</span></label>' +
+    '    <button id="app-cmpr-copy" class="ghost" type="button">Copy</button>' +
+    '  </div>' +
+    '  <pre id="app-cmpr-query" class="query" tabindex="0"></pre>' +
+    '</div>' +
+    '</div>' +
     '</div>';
   const time = card.querySelector(".sess-time");
   time.append(old.querySelector("#app-spl-earliest").closest(".fields"), old.querySelector("#app-range-fields"));
@@ -213,6 +248,12 @@ function buildSessionSearch(panel) {
     '      <button id="app-cmp-copyres" class="ghost" type="button" title="Copy as tab-separated text (pastes into Excel as columns)" hidden>Copy</button>' +
     '    </div>' +
     '  </div>' +
+    '  <fieldset class="mode">' +
+    '    <legend>Compare</legend>' +
+    '    <label class="radio"><input type="checkbox" id="app-cmp-side-req"> Request</label>' +
+    '    <label class="radio"><input type="checkbox" id="app-cmp-side-resp"> Response</label>' +
+    '    <span class="hint">(both: each session\'s Request and Response, paired by Session Id)</span>' +
+    '  </fieldset>' +
     '  <p id="app-cmp-msg" class="run-msg" role="status" hidden></p>' +
     '  <p id="app-cmp-empty" class="hint api-empty">Tick API entries in API Result and click Compare API to compare their messages here.</p>' +
     '  <div id="app-cmp-wrap" hidden>' +
@@ -236,7 +277,7 @@ buildAppTrace();
 /* ---------- Tabs ----------
  * Each tablist has data-group; its tabs are in display order and the first is
  * the default. A tab shows the panel named in its aria-controls. The address keeps
- * the main tab and, where there is one, its sub-tab: #settings, #trace/masking,
+ * the main tab and, where there is one, its sub-tab: #settings/splunk, #settings/masking, #trace/search,
  * #apptrace/analysis.
  */
 const tabGroups = {}; // group -> [tab names]
@@ -296,7 +337,7 @@ window.addEventListener("hashchange", readHash);
 Object.keys(tabGroups).forEach((g) => selectTab(g, current[g])); // inner tab groups start on their first tab
 readHash();
 
-/* ---------- Splunk Setup tab: connection + Run in Splunk ---------- */
+/* ---------- Setup > Splunk tab: connection + Run in Splunk ---------- */
 const CONN_KEY = "oaozline.conn"; // password is never saved
 const MODE_INFO = {
   web: {
@@ -503,7 +544,7 @@ function sequenceSvg(sq) {
 function createTrace(o) {
   const $ = (id) => byId(o.prefix + id);
 
-  /* ---------- Splunk Setup tab: sources ---------- */
+  /* ---------- Setup > Splunk tab: sources ---------- */
   const SPL_KEY = o.key + ".splunk.v2"; // v2: Country/OAO table (v1 had Label/Source)
   let splCfg = loadSplunkConfig();
 
@@ -607,11 +648,13 @@ function createTrace(o) {
   // Editable list of quoted search terms, stored in splCfg[key].
   const TERM_LISTS = {
     terms: { ul: "term-rows", first: "e.g. Session Id or Trace Id", other: "Another term", name: "Search term" },
+    sessionIds: { ul: "sid-rows", first: "e.g. 0123456789abcdef0123456789abcdef", other: "Another Session Id", name: "Session Id" },
     uriTerms: { ul: "uri-term-rows", first: "e.g. /api/", other: "Another term", name: "URI search term" },
     perfTerms: { ul: "perf-term-rows", first: "e.g. diffTime in ms::", other: "Another term", name: "Performance search term" },
     sessionTerms: { ul: "sess-term-rows", first: "e.g. an application id", other: "Another term", name: "Session search term" },
     apiTerms: { ul: "api-term-rows", first: "e.g. /api", other: "Another term", name: "API search term" },
-    compareTerms: { ul: "cmp-term-rows", first: "e.g. Request body", other: "e.g. an application id", name: "Compare search term" },
+    compareTerms: { ul: "cmp-term-rows", first: "e.g. Request body", other: "e.g. an application id", name: "Compare request search term" },
+    compareResponseTerms: { ul: "cmpr-term-rows", first: "e.g. Response body", other: "e.g. an application id", name: "Compare response search term" },
   };
 
   function renderTermList(key) {
@@ -675,11 +718,14 @@ function createTrace(o) {
     $("perf-pipeline").value = splCfg.perfPipeline || "";
     renderSourceRows();
     renderTermList("terms");
+    renderTermList("sessionIds");
+    renderSearchBy();
     renderTermList("uriTerms");
     renderTermList("perfTerms");
     if ($("sess-term-rows")) renderTermList("sessionTerms");
     if ($("api-term-rows")) renderTermList("apiTerms");
     if ($("cmp-term-rows")) renderTermList("compareTerms");
+    if ($("cmpr-term-rows")) renderTermList("compareResponseTerms");
     if ($("web-pattern")) $("web-pattern").value = splCfg.webApiPattern || "";
     if ($("web-label")) $("web-label").value = splCfg.webApiLabel || "";
     if ($("be-prefix")) $("be-prefix").value = splCfg.beApiPrefix == null ? "BE -> " : splCfg.beApiPrefix;
@@ -700,6 +746,21 @@ function createTrace(o) {
     btn.querySelector("span").textContent = open ? "Hide" : "Show";
   }
 
+  // Query Setup (URI list, performance, queries): one Hide/Show, hidden until opened.
+  function showMore() {
+    const open = boxOpen.more === true;
+    $("more-fields").hidden = !open;
+    const btn = $("more-toggle");
+    btn.setAttribute("aria-expanded", String(open));
+    btn.querySelector("span").textContent = open ? "Hide" : "Show";
+  }
+  $("more-toggle").addEventListener("click", () => {
+    boxOpen.more = boxOpen.more !== true;
+    try { localStorage.setItem(BOX_OPEN_KEY, JSON.stringify(boxOpen)); } catch (e) { /* storage blocked */ }
+    showMore();
+  });
+  showMore();
+
   ["uri", "perf", "query"].forEach((k) => {
     $(k + "-toggle").addEventListener("click", () => {
       boxOpen[k] = boxOpen[k] === false;
@@ -712,22 +773,24 @@ function createTrace(o) {
     $("range-fields").hidden = splCfg.earliest !== "custom";
     $("range-problem").textContent = S.rangeProblem(qcfg());
     const q = S.buildQuery(qcfg());
-    $("spl-query").textContent = q || "(select at least one country in Splunk Setup)";
+    $("spl-query").textContent = q || "(select at least one country in Setup > Splunk)";
     const uriOn = splCfg.uriEnabled !== false;
     showBox("uri", uriOn);
     $("uri-query-box").hidden = !uriOn;
-    $("uri-query").textContent = S.buildUriQuery(qcfg()) || "(select at least one country in Splunk Setup)";
+    $("uri-query").textContent = S.buildUriQuery(qcfg()) || "(select at least one country in Setup > Splunk)";
     const perfOn = splCfg.perfEnabled !== false;
     showBox("perf", perfOn);
     showBox("query", true);
     $("perf-query-box").hidden = !perfOn;
-    $("perf-query").textContent = S.buildPerfQuery(qcfg()) || "(select at least one country in Splunk Setup)";
+    $("perf-query").textContent = S.buildPerfQuery(qcfg()) || "(select at least one country in Setup > Splunk)";
     if ($("sess-query")) {
       $("sess-query").textContent = S.buildSessionQuery(qcfg()) ||
-        "(enter a search term, and select at least one country in Splunk Setup)";
-      $("apil-query").textContent = S.buildApiListQuery(qcfg(), null) || "(select at least one country in Splunk Setup)";
-      $("cmp-query").textContent = S.buildCompareQuery(qcfg(), null) ||
-        "(enter at least one compare search term and select at least one country in Splunk Setup)";
+        "(enter a search term, and select at least one country in Setup > Splunk)";
+      $("apil-query").textContent = S.buildApiListQuery(qcfg(), null) || "(select at least one country in Setup > Splunk)";
+      $("cmp-query").textContent = S.buildCompareQuery(qcfg(), null, "request") ||
+        "(enter at least one Request search term and select at least one country in Setup > Splunk)";
+      $("cmpr-query").textContent = S.buildCompareQuery(qcfg(), null, "response") ||
+        "(enter at least one Response search term and select at least one country in Setup > Splunk)";
     }
     updateSelectionUI();
   }
@@ -776,6 +839,21 @@ function createTrace(o) {
   $("spl-json-level").addEventListener("input", (e) => { splCfg.jsonLevelField = e.target.value; onSplunkChange(); });
   $("spl-to").addEventListener("input", (e) => { splCfg.to = e.target.value; onSplunkChange(); });
   $("term-add").addEventListener("click", () => addTerm("terms"));
+  $("sid-add").addEventListener("click", () => addTerm("sessionIds"));
+  // Search by: the extra search terms, or the Session Ids (only their lines are kept).
+  function renderSearchBy() {
+    const by = splCfg.searchBy === "session" ? "session" : "terms";
+    $("by-terms").hidden = by !== "terms";
+    $("by-session").hidden = by !== "session";
+    $("by-terms").closest(".card").querySelectorAll('input[name="' + o.prefix + 'search-by"]').forEach((r) => { r.checked = r.value === by; });
+  }
+  $("by-terms").closest(".card").querySelectorAll('input[name="' + o.prefix + 'search-by"]').forEach((r) => {
+    r.addEventListener("change", () => {
+      splCfg.searchBy = r.value;
+      renderSearchBy();
+      onSplunkChange();
+    });
+  });
   $("uri-term-add").addEventListener("click", () => addTerm("uriTerms"));
   $("uri-enabled").addEventListener("change", (e) => { splCfg.uriEnabled = e.target.checked; onSplunkChange(); });
   $("uri-pipeline").addEventListener("input", (e) => { splCfg.uriPipeline = e.target.value; onSplunkChange(); });
@@ -830,21 +908,22 @@ function createTrace(o) {
   }
   function hideRunMessage() { $("run-msg").hidden = true; }
 
-  // Checks before running. The settings live on the Splunk Setup tab and the Run
+  // Checks before running. The settings live on the Setup > Splunk tab and the Run
   // button on API Trace, so the message says where to go instead of moving focus.
   function setupProblem() {
-    if (!S.activeSources(qcfg()).length) return "Select at least one country in Splunk Setup first.";
+    if (!S.activeSources(qcfg()).length) return "Select at least one country in Setup > Splunk first.";
     const range = S.rangeProblem(qcfg());
     if (range) return range + " (Time range in Splunk Search)";
-    if (!S.checkUrl(conn.url)) return "Enter the Splunk URL in Splunk Setup, e.g. " + MODE_INFO[conn.mode].placeholder;
-    if (!conn.username) return "Enter your Splunk username in Splunk Setup.";
-    if (!byId("conn-pass").value) return "Enter your Splunk password in Splunk Setup.";
+    if (!S.checkUrl(conn.url)) return "Enter the Splunk URL in Setup > Splunk, e.g. " + MODE_INFO[conn.mode].placeholder;
+    if (!conn.username) return "Enter your Splunk username in Setup > Splunk.";
+    if (!byId("conn-pass").value) return "Enter your Splunk password in Setup > Splunk.";
     return "";
   }
 
   async function runInSplunk() {
     const query = S.buildQuery(qcfg());
-    const problem = setupProblem();
+    const problem = setupProblem() ||
+      (splCfg.searchBy === "session" && !S.activeSessionIds(qcfg()).length ? "Enter at least one Session Id (Search by Session Id)." : "");
     if (problem) return showRunMessage(problem, "bad");
     const password = byId("conn-pass").value;
 
@@ -1573,44 +1652,44 @@ function createTrace(o) {
     };
     let cmpLast = null; // { picked, ids, data, query } of the last compare, redrawn when Mask changes
     let cmpText = "";
+    const SIDES = ["request", "response"];
+    const sideName = (side) => (side === "response" ? "Response" : "Request");
+    // Compared parts: "request", "response" or "both" (Request and Response paired by Session Id).
+    const cmpSides = () => (splCfg.compareSide === "both" ? SIDES : splCfg.compareSide === "response" ? ["response"] : ["request"]);
     const renderCompare = () => {
-      const { picked, ids, data } = cmpLast;
-      if (o.maskKey) maskRules = loadMaskRules(); // the rules may have changed on API Trace
+      const { picked, ids, data, sides } = cmpLast;
+      if (o.maskKey) maskRules = loadMaskRules(); // the rules may have changed on Setup > Data Masking
       const show = (text) => ($("cmp-mask").checked ? maskAlways(text) : text);
       // Sessions numbered as in the sequence diagram: order of first appearance in the API List.
       const order = [];
       for (const r of apiRows) { const sid = cell(r, "SessionId"); if (!order.includes(sid)) order.push(sid); }
-      const msgs = {};
-      for (const row of data.results || []) {
-        const sid = cell(row, "SessionId");
-        (msgs[sid] = msgs[sid] || []).push(show(cell(row, "Message")));
+      const bySide = {};
+      for (const side of sides) {
+        bySide[side] = (data[side].results || []).map((row) => ({ SessionId: cell(row, "SessionId"), Message: show(cell(row, "Message")) }));
       }
-      const cols = [];
-      const missing = [];
-      for (const sid of ids) {
-        const list = msgs[sid] || [];
-        const n = order.indexOf(sid) + 1;
-        const apis = [...new Set(picked.filter((r) => cell(r, "SessionId") === sid).map((r) => cell(r, "API")))];
-        if (!list.length) missing.push("Session " + n);
-        list.forEach((m, k) => {
-          const b = T.messageBody(m);
-          cols.push({ title: "Session " + n + (list.length > 1 ? " · #" + (k + 1) : ""), sid, apis, text: b.text, body: b.body, message: m });
-        });
-      }
-      const cmp = T.compareBodies(cols.map((c) => c.body));
-      const diff = cmp.rows.filter((r) => !r.same).length;
-      $("cmp-info").textContent = cols.length + " message" + (cols.length === 1 ? "" : "s") + " · " +
-        cmp.rows.length + " field" + (cmp.rows.length === 1 ? "" : "s") + " · " + diff + " different";
+      const cols = T.compareColumns(ids, bySide).map((c) => Object.assign(c, {
+        title: "Session " + (order.indexOf(c.sid) + 1) + (c.count > 1 ? " · #" + (c.k + 1) : ""),
+        apis: [...new Set(picked.filter((r) => cell(r, "SessionId") === c.sid).map((r) => cell(r, "API")))],
+      }));
+      // One comparison per part; with both, the Request rows come first, then the Response rows.
+      const parts = sides.map((side) => ({ side, cmp: T.compareBodies(cols.map((c) => (c.parts[side] ? c.parts[side].body : ""))) }));
+      const nFields = parts.reduce((n, p) => n + p.cmp.rows.length, 0);
+      const diff = parts.reduce((n, p) => n + p.cmp.rows.filter((r) => !r.same).length, 0);
+      $("cmp-info").textContent = sides.map(sideName).join(" + ") + " · " + cols.length + " column" + (cols.length === 1 ? "" : "s") + " · " +
+        nFields + " field" + (nFields === 1 ? "" : "s") + " · " + diff + " different";
       const notes = [];
-      if (missing.length) notes.push("No message with the compare terms for " + missing.join(", ") + ".");
-      const notJson = cols.filter((c, i) => !cmp.json[i]).map((c) => c.title);
-      if (notJson.length) notes.push("No JSON body in " + notJson.join(", ") + ": see Messages.");
-      if (data.count >= Number(conn.count)) notes.push("Limited by Max results (" + conn.count + ").");
+      for (const side of sides) {
+        const none = ids.filter((sid) => !bySide[side].some((m) => m.SessionId === sid)).map((sid) => "Session " + (order.indexOf(sid) + 1));
+        if (none.length) notes.push("No " + sideName(side) + " message for " + none.join(", ") + ".");
+        const notJson = cols.filter((c) => c.parts[side] && !T.parseJson(c.parts[side].body)).map((c) => c.title);
+        if (notJson.length) notes.push("No JSON " + sideName(side) + " body in " + notJson.join(", ") + ": see Messages.");
+        if (data[side].count >= Number(conn.count)) notes.push(sideName(side) + " limited by Max results (" + conn.count + ").");
+      }
       cmpMsg(notes.join(" "), notes.length ? "bad" : "");
       $("cmp-empty").hidden = true;
       $("cmp-wrap").hidden = false;
       $("cmp-copyres").hidden = !cols.length;
-      // Field table: one column per message.
+      // Field table: one column per session (per message pair when a session has several).
       const table = $("cmp-table");
       table.textContent = "";
       const thead = el("thead");
@@ -1623,58 +1702,89 @@ function createTrace(o) {
         sub.title = c.sid;
         th.appendChild(sub);
         for (const a of c.apis) th.appendChild(el("div", "hint sess-id", a));
-        if (c.text) th.appendChild(el("div", "hint", c.text));
+        if (sides.length === 1 && c.parts[sides[0]] && c.parts[sides[0]].text) th.appendChild(el("div", "hint", c.parts[sides[0]].text));
         htr.appendChild(th);
       }
       thead.appendChild(htr);
       const tbody = el("tbody");
-      for (const row of cmp.rows) {
-        const tr = el("tr", row.same ? "cmp-same" : "cmp-diff");
-        tr.appendChild(el("td", "sess-id cmp-path", row.path));
-        row.values.forEach((v, i) => {
-          if (!cmp.json[i]) return tr.appendChild(el("td", "hint", "–"));
-          tr.appendChild(v === undefined ? el("td", "hint cmp-missing", "(missing)") : el("td", "sess-id", v));
-        });
-        tbody.appendChild(tr);
+      const both = sides.length > 1;
+      for (const { side, cmp } of parts) {
+        if (both) {
+          const tr = el("tr", "cmp-section");
+          tr.appendChild(el("td", null, sideName(side)));
+          for (const c of cols) tr.appendChild(el("td", "hint", c.parts[side] ? c.parts[side].text : "(no " + sideName(side).toLowerCase() + ")"));
+          tbody.appendChild(tr);
+        }
+        for (const row of cmp.rows) {
+          const tr = el("tr", row.same ? "cmp-same" : "cmp-diff");
+          tr.appendChild(el("td", "sess-id cmp-path", row.path));
+          row.values.forEach((v, i) => {
+            if (!cmp.json[i]) return tr.appendChild(el("td", "hint", "–"));
+            tr.appendChild(v === undefined ? el("td", "hint cmp-missing", "(missing)") : el("td", "sess-id", v));
+          });
+          tbody.appendChild(tr);
+        }
+        if (!cmp.rows.length && cols.length) {
+          const tr = el("tr");
+          const td = el("td", null, "No JSON " + sideName(side) + " fields to compare: see Messages.");
+          td.colSpan = cols.length + 1;
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+        }
       }
-      if (!cmp.rows.length) {
+      if (!cols.length) {
         const tr = el("tr");
-        const td = el("td", null, cols.length ? "No JSON fields to compare: see Messages." : "No messages found. Check the compare search terms and the time range.");
-        td.colSpan = cols.length + 1;
+        const td = el("td", null, "No messages found. Check the compare search terms and the time range.");
         tr.appendChild(td);
         tbody.appendChild(tr);
       }
       table.append(thead, tbody);
       table.classList.toggle("only-diff", $("cmp-diff").checked);
-      // Messages: each body formatted, side by side.
+      // Messages: each body formatted, side by side (Request above Response).
       const box = $("cmp-msgs");
       box.textContent = "";
       for (const c of cols) {
         const d = el("div", "cmp-msg");
         d.appendChild(el("h3", null, c.title));
-        d.appendChild(el("pre", "query", c.body ? T.formatBody(c.body).text : c.message));
+        for (const side of sides) {
+          if (both) d.appendChild(el("div", "lbl", sideName(side)));
+          const pt = c.parts[side];
+          d.appendChild(el("pre", "query", !pt ? "(no " + sideName(side).toLowerCase() + ")" : pt.body ? T.formatBody(pt.body).text : pt.message));
+        }
         box.appendChild(d);
       }
-      // Copy text: tab-separated, header row first.
+      // Copy text: tab-separated, header row first (Part column when both are compared).
       const tsv = (v) => String(v == null ? "" : v).replace(/[\t\r\n]+/g, " ");
-      cmpText = [["Field"].concat(cols.map((c) => c.title + " (" + c.sid + ")")).join("\t")]
-        .concat(cmp.rows.map((row) => [row.path].concat(row.values.map((v, i) => (!cmp.json[i] ? "" : v === undefined ? "(missing)" : tsv(v)))).join("\t")))
-        .join("\n");
+      const lines = [(both ? ["Part"] : []).concat(["Field"], cols.map((c) => c.title + " (" + c.sid + ")")).join("\t")];
+      for (const { side, cmp } of parts) {
+        for (const row of cmp.rows) {
+          lines.push((both ? [sideName(side)] : []).concat([row.path],
+            row.values.map((v, i) => (!cmp.json[i] ? "" : v === undefined ? "(missing)" : tsv(v)))).join("\t"));
+        }
+      }
+      cmpText = lines.join("\n");
     };
-    const compareApis = async () => {
-      const picked = pickedRows();
+    // picked: the API entries to compare (default: the ticked ones).
+    const compareApis = async (picked) => {
+      if (!Array.isArray(picked)) picked = pickedRows();
+      const sides = cmpSides();
       const ids = [...new Set(picked.map((r) => cell(r, "SessionId")))].filter(Boolean);
       selectTab("appanalysis", "compare");
+      const noTerms = sides.filter((side) => !S.activeTerms({ terms: splCfg[S.compareTermsKey(side)] }).length);
       const problem = setupProblem() || (!ids.length ? "Tick at least one API entry in the API List." : "") ||
-        (!S.activeTerms({ terms: splCfg.compareTerms }).length ? "Enter at least one compare search term on Splunk Search." : "");
+        (noTerms.length ? "Enter at least one " + noTerms.map(sideName).join(" and ") + " search term (Splunk Search > Query Setup > Compare API)." : "");
       if (problem) return cmpMsg(problem, "bad");
       const btn = $("cmp-run");
       btn.disabled = true;
-      cmpMsg("Getting the messages of " + ids.length + " session" + (ids.length === 1 ? "" : "s") + " from Splunk…");
-      const query = S.buildCompareQuery(qcfg(), ids);
+      cmpMsg("Getting the " + sides.map(sideName).join(" and ") + " messages of " + ids.length + " session" + (ids.length === 1 ? "" : "s") + " from Splunk…");
+      const queries = {};
+      for (const side of sides) queries[side] = S.buildCompareQuery(qcfg(), ids, side);
       try {
-        const data = await splunkSearch(query, byId("conn-pass").value);
-        cmpLast = { picked, ids, data, query };
+        const pass = byId("conn-pass").value;
+        const data = {};
+        for (const side of sides) data[side] = await splunkSearch(queries[side], pass); // one search at a time
+        const query = sides.map((side) => (sides.length > 1 ? "// " + sideName(side) + "\n" : "") + queries[side]).join("\n\n");
+        cmpLast = { picked, ids, data, query, sides };
         $("cmp-used").textContent = query;
         renderCompare();
       } catch (e) {
@@ -1683,9 +1793,25 @@ function createTrace(o) {
         updatePicked();
       }
     };
-    $("cmp-run").addEventListener("click", compareApis);
+    $("cmp-run").addEventListener("click", () => compareApis());
+    // Request / Response tick boxes (at least one stays ticked): remembered; a change compares
+    // the same entries again.
+    const sideBoxes = { request: $("cmp-side-req"), response: $("cmp-side-resp") };
+    const renderSide = () => { const on = cmpSides(); for (const side of SIDES) sideBoxes[side].checked = on.includes(side); };
+    for (const side of SIDES) {
+      sideBoxes[side].addEventListener("change", () => {
+        const req = sideBoxes.request.checked, resp = sideBoxes.response.checked;
+        if (!req && !resp) { sideBoxes[side].checked = true; return; } // keep at least one
+        splCfg.compareSide = req && resp ? "both" : resp ? "response" : "request";
+        onSplunkChange();
+        if (cmpLast) compareApis(cmpLast.picked);
+      });
+    }
+    renderSide();
+    $("cmpr-term-add").addEventListener("click", () => addTerm("compareResponseTerms"));
+    $("cmpr-copy").addEventListener("click", () => copyQuery($("cmpr-copy"), $("cmpr-query"), S.buildCompareQuery(qcfg(), null, "response")));
     $("cmp-term-add").addEventListener("click", () => addTerm("compareTerms"));
-    $("cmp-copy").addEventListener("click", () => copyQuery($("cmp-copy"), $("cmp-query"), S.buildCompareQuery(qcfg(), null)));
+    $("cmp-copy").addEventListener("click", () => copyQuery($("cmp-copy"), $("cmp-query"), S.buildCompareQuery(qcfg(), null, "request")));
     $("cmp-copy2").addEventListener("click", () => copyQuery($("cmp-copy2"), $("cmp-used"), cmpLast && cmpLast.query));
     $("cmp-copyres").addEventListener("click", () => copyQuery($("cmp-copyres"), $("cmp-table"), cmpText));
     $("cmp-diff").addEventListener("change", (e) => $("cmp-table").classList.toggle("only-diff", e.target.checked));
@@ -1711,6 +1837,7 @@ function createTrace(o) {
     renderTermList("sessionTerms");
     renderTermList("apiTerms");
     renderTermList("compareTerms");
+    renderTermList("compareResponseTerms");
     $("web-pattern").value = splCfg.webApiPattern || "";
     $("web-label").value = splCfg.webApiLabel || "";
     $("be-prefix").value = splCfg.beApiPrefix == null ? "BE -> " : splCfg.beApiPrefix;
@@ -1719,7 +1846,7 @@ function createTrace(o) {
 
   /* ---------- Trace > Data Masking ---------- */
   const M = window.OAOZMask;
-  // o.maskKey: use another trace's masking rules (Application Trace has no Data Masking tab).
+  // o.maskKey: use another trace's masking rules (Application Trace shares API Trace's rules, set on Setup > Data Masking).
   const MASK_KEY = (o.maskKey || o.key) + ".masking.v1";
   // Random per page load: "Hash token" stays consistent while you look at the page,
   // but can't be looked up by hashing guesses of short values (PINs, account numbers).

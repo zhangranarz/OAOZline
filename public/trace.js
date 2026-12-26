@@ -631,7 +631,40 @@
     return { json: flat.map((f) => f != null), rows };
   }
 
-  const api = { parseLine, parseEvents, normLevel, formatBody, mapUris, joinCalls, apiSequence, messageBody, parseJson, compareBodies, statusClass, perfRows, perfStats, epochMs };
+  /*
+   * Compare API columns: the messages of each session, Request and Response paired by
+   * Session Id. ids: the sessions in display order; bySide: { request: [rows], response: [rows] }
+   * (rows { SessionId, Message }, a side left out = not compared). The k-th request of a session
+   * goes with its k-th response. Returns [{ sid, k, count, parts: { side: { text, body, message } | null } }]
+   * and sessions without any message get no column.
+   */
+  function compareColumns(ids, bySide) {
+    const sides = Object.keys(bySide);
+    const val = (v) => String((Array.isArray(v) ? v[0] : v) == null ? "" : Array.isArray(v) ? v[0] : v);
+    const msgs = {};
+    for (const side of sides) {
+      msgs[side] = {};
+      for (const row of bySide[side] || []) {
+        const sid = val(row.SessionId);
+        (msgs[side][sid] = msgs[side][sid] || []).push(val(row.Message));
+      }
+    }
+    const cols = [];
+    for (const sid of ids) {
+      const count = Math.max(0, ...sides.map((side) => (msgs[side][sid] || []).length));
+      for (let k = 0; k < count; k++) {
+        const parts = {};
+        for (const side of sides) {
+          const m = (msgs[side][sid] || [])[k];
+          parts[side] = m == null ? null : Object.assign({ message: m }, messageBody(m));
+        }
+        cols.push({ sid, k, count, parts });
+      }
+    }
+    return cols;
+  }
+
+  const api = { parseLine, parseEvents, normLevel, formatBody, mapUris, joinCalls, apiSequence, messageBody, parseJson, compareBodies, compareColumns, statusClass, perfRows, perfStats, epochMs };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OAOZTrace = api;
 })(typeof window !== "undefined" ? window : this);

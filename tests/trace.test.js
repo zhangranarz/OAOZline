@@ -616,4 +616,18 @@ assert.deepStrictEqual(cmp.rows.map((r) => [r.path, r.values, r.same]), [
 ]);
 assert.deepStrictEqual(T.compareBodies(["5"]), { json: [false], rows: [] }); // only objects and arrays count as bodies
 
+// compareColumns: Request and Response paired by Session Id, k-th with k-th; ids give the order.
+const cc = T.compareColumns(["S2", "S1", "S3"], {
+  request: [{ SessionId: "S1", Message: 'Request body: {"a":1}' }, { SessionId: ["S2"], Message: 'Request body: {"a":2}' },
+    { SessionId: "S2", Message: 'Request body: {"a":3}' }],
+  response: [{ SessionId: "S1", Message: 'Response body: {"ok":true}' }, { SessionId: "S2", Message: "no body here" }],
+});
+assert.deepStrictEqual(cc.map((c) => [c.sid, c.k, c.count]), [["S2", 0, 2], ["S2", 1, 2], ["S1", 0, 1]]);
+assert.deepStrictEqual(cc[0].parts.request, { message: 'Request body: {"a":2}', text: "Request body", body: '{"a":2}' });
+assert.deepStrictEqual(cc[0].parts.response, { message: "no body here", text: "no body here", body: "" });
+assert.strictEqual(cc[1].parts.response, null); // S2 has one response for two requests
+assert.strictEqual(cc[2].parts.response.body, '{"ok":true}');
+// One side only: the other is not there at all.
+assert.deepStrictEqual(Object.keys(T.compareColumns(["S1"], { response: [{ SessionId: "S1", Message: "x" }] })[0].parts), ["response"]);
+
 console.log("trace.test.js: all passed");

@@ -10,10 +10,14 @@
     latest: "now",
     from: "", // custom range (earliest === "custom"): "YYYY-MM-DDTHH:MM[:SS]" as typed, Splunk user's time zone
     to: "",
+    searchBy: "terms", // API Trace: "terms" = the extra search terms, "session" = the Session Ids
     terms: [""], // extra search terms (e.g. the Session ID); each is quoted, all must match (AND)
+    sessionIds: [""], // searchBy "session": each is quoted, any can match (OR), then where in(SessionId, ...)
     sessionTerms: [""], // Session Id search (Application Trace): each is quoted, any can match (OR)
     apiTerms: ["/api", "URI"], // API list search (Application Trace): each is quoted, all must match
-    compareTerms: ["Request body"], // Compare API search (Application Trace): each is quoted, all must match
+    compareTerms: ["Request body"], // Compare API, Request (Application Trace): each is quoted, all must match
+    compareResponseTerms: ["Response body"], // Compare API, Response: each is quoted, all must match
+    compareSide: "request", // what Application Analysis compares: "request", "response" or "both"
     webApiPattern: "^/aa/bb/api/", // API list: regex on API; a match gets webApiLabel,
     webApiLabel: "WEB -> BE",      // else beApiPrefix + the service name in capitals
     beApiPrefix: "BE -> ",         // kept as typed ("" = the service name only)
@@ -98,7 +102,13 @@
       .filter((t) => t !== "");
   }
 
-  // Search part only: index, sources, time range and quoted terms.
+  // Session Ids to search for (searchBy "session"), trimmed, without quotes and duplicates.
+  function activeSessionIds(config) {
+    if (config.searchBy !== "session") return [];
+    return [...new Set(activeTerms({ terms: config.sessionIds }))];
+  }
+
+  // Search part only: index, sources, time range and quoted terms (or the Session Ids, any can match).
   function buildSearch(config) {
     const parts = [];
     const index = String(config.index || "").trim();
@@ -122,6 +132,8 @@
       if (earliest && latest && latest !== "now") parts.push("latest=" + latest);
     }
 
+    const ids = activeSessionIds(config);
+    if (ids.length) parts.push(ids.length === 1 ? quote(ids[0]) : "(" + ids.map(quote).join(" OR ") + ")");
     for (const term of activeTerms(config)) parts.push(quote(term));
 
     return parts.join(" ");
@@ -175,6 +187,7 @@
     const spanField = String(config.jsonSpanField || "").trim();
     const idRex = sessionIdRex(config);
     const levelField = String(config.jsonLevelField || "").trim();
+    const sids = activeSessionIds(config);
     const ids = (withJson) => {
       if (withJson && traceField) p.push("| spath path=" + spathPath(traceField) + " output=JsonTraceId");
       if (withJson && spanField) p.push("| spath path=" + spathPath(spanField) + " output=JsonSpanId");
@@ -185,6 +198,8 @@
       if (withJson && levelField) p.push("| spath path=" + spathPath(levelField) + " output=JsonLevel");
       p.push('| rex field=Message "^\\S+\\s+\\[[^\\]]*\\]\\s+(?<RawLevel>[A-Za-z]+)\\s+\\["');
       p.push("| eval Level=upper(" + (withJson && levelField ? "coalesce(RawLevel, JsonLevel)" : "RawLevel") + ")");
+      // Search by Session Id: only the lines of those sessions (not lines that just mention the id).
+      if (sids.length) p.push("| where in(SessionId, " + sids.map(quote).join(", ") + ")");
     };
     if (json.length) {
       const isJson = json.length === 1 ? "Country=" + quote(json[0]) : "in(Country, " + json.map(quote).join(", ") + ")";
@@ -213,7 +228,7 @@
 
   // Log extract query: the search plus the analysis pipeline, one pipe per line.
   function buildQuery(config) {
-    const search = buildSearch(config);
+    const search = buildSearch(config.searchBy === "session" ? Object.assign({}, config, { terms: [] }) : config);
     const pipe = buildPipeline(config);
     return search && pipe ? search + "\n" + pipe : search;
   }
@@ -225,7 +240,7 @@
    */
   function buildExtraQuery(config, termsKey, pipeKey) {
     const base = buildSearch(Object.assign({}, config, {
-      terms: [].concat(config.terms || [], config[termsKey] || []),
+      terms: [].concat(config.searchBy === "session" ? [] : config.terms || [], config[termsKey] || []),
     }));
     if (!activeSources(config).length) return "";
     let pipe = String(config[pipeKey] || "").trim();
@@ -250,7 +265,7 @@
   function buildSessionQuery(config) {
     const terms = activeTerms({ terms: config.sessionTerms });
     if (!activeSources(config).length || !terms.length) return "";
-    const search = buildSearch(Object.assign({}, config, { terms: [] }));
+    const search = buildSearch(Object.assign({}, config, { terms: [], searchBy: "terms" }));
     const traceField = String(config.jsonTraceField || "").trim();
     const p = [search, terms.length === 1 ? quote(terms[0]) : "(" + terms.map(quote).join(" OR ") + ")"];
     if (traceField) p.push("| spath path=" + spathPath(traceField) + " output=JsonTraceId");
@@ -271,7 +286,7 @@
   function buildApiListQuery(config, sessionIds) {
     const rows = activeRows(config);
     if (!rows.length || (sessionIds && !sessionIds.length)) return "";
-    const search = buildSearch(Object.assign({}, config, { terms: [] }));
+    const search = buildSearch(Object.assign({}, config, { terms: [], searchBy: "terms" }));
     const terms = activeTerms({ terms: config.apiTerms });
     const traceField = String(config.jsonTraceField || "").trim();
     const seqField = String(config.jsonSequenceField || "").trim();
@@ -306,14 +321,16 @@
 
   /*
    * Compare API (Application Trace): the log messages of the given sessions that contain all
-   * the compare terms. sessionIds null = a placeholder for display.
+   * the compare terms of the side ("request": compareTerms, "response": compareResponseTerms).
+   * sessionIds null = a placeholder for display.
    * Empty when no source is selected, no term is given (or sessionIds is an empty list).
    */
   const COMPARE_PLACEHOLDER = "<Session Ids from the selected API entries>";
-  function buildCompareQuery(config, sessionIds) {
-    const terms = activeTerms({ terms: config.compareTerms });
+  const compareTermsKey = (side) => (side === "response" ? "compareResponseTerms" : "compareTerms");
+  function buildCompareQuery(config, sessionIds, side) {
+    const terms = activeTerms({ terms: config[compareTermsKey(side)] });
     if (!activeSources(config).length || !terms.length || (sessionIds && !sessionIds.length)) return "";
-    const search = buildSearch(Object.assign({}, config, { terms: [] }));
+    const search = buildSearch(Object.assign({}, config, { terms: [], searchBy: "terms" }));
     const traceField = String(config.jsonTraceField || "").trim();
     const msgField = String(config.jsonMessageField || "").trim();
     const p = [search, terms.map(quote).join(" ")];
@@ -342,7 +359,7 @@
     return JSON.parse(JSON.stringify(obj));
   }
 
-  const api = { DEFAULT_CONFIG, quote, activeRows, activeSources, activeTerms, buildSearch, buildPipeline, buildQuery, buildUriQuery, buildPerfQuery, buildSessionQuery, buildApiListQuery, buildCompareQuery, splunkTime, rangeProblem, checkUrl, clone };
+  const api = { DEFAULT_CONFIG, quote, activeRows, activeSources, activeTerms, activeSessionIds, buildSearch, buildPipeline, buildQuery, buildUriQuery, buildPerfQuery, buildSessionQuery, buildApiListQuery, buildCompareQuery, compareTermsKey, splunkTime, rangeProblem, checkUrl, clone };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OAOZSplunk = api;
 })(typeof window !== "undefined" ? window : this);

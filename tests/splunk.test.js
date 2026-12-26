@@ -255,4 +255,38 @@ assert.strictEqual(S.buildCompareQuery(Object.assign({}, cmpCfg, { compareTerms:
 assert.strictEqual(S.buildCompareQuery(Object.assign({}, cmpCfg, { sources: [] }), null), "");
 assert.strictEqual(S.buildCompareQuery(cmpCfg, []), "");
 
+// Search by Session Id (API Trace): the ids OR-ed instead of the extra terms, then only their lines.
+const byId = Object.assign(S.clone(S.DEFAULT_CONFIG), { searchBy: "session", terms: ["not used"],
+  sessionIds: [SID1, ` "${SID2}" `, "", SID1] });
+assert.strictEqual(S.DEFAULT_CONFIG.searchBy, "terms");
+assert.deepStrictEqual(S.activeSessionIds(byId), [SID1, SID2]);
+assert.deepStrictEqual(S.activeSessionIds(Object.assign({}, byId, { searchBy: "terms" })), []);
+const byIdQ = S.buildQuery(byId).split("\n");
+assert.strictEqual(byIdQ[0], `source="/var/sg/log/pods/spl-banking-*log" earliest=-24h ("${SID1}" OR "${SID2}")`);
+assert.ok(!S.buildQuery(byId).includes("not used"));
+assert.strictEqual(byIdQ[byIdQ.indexOf("| eval Level=upper(RawLevel)") + 1], `| where in(SessionId, "${SID1}", "${SID2}")`);
+assert.strictEqual(byIdQ[byIdQ.length - 3], "| sort 0 _time source _cd");
+// One id: no brackets. URI and performance queries search for the ids, not the extra terms.
+assert.ok(S.buildQuery(Object.assign({}, byId, { sessionIds: [SID1] })).startsWith(`source="/var/sg/log/pods/spl-banking-*log" earliest=-24h "${SID1}"\n`));
+assert.ok(S.buildUriQuery(byId).startsWith(`source="/var/sg/log/pods/spl-banking-*log" earliest=-24h ("${SID1}" OR "${SID2}") "/api/" "URI" | rex`));
+assert.ok(!S.buildPerfQuery(byId).includes("not used"));
+// JSON rows: the filter comes after SessionId is worked out, before the sort.
+const byIdJson = S.buildQuery(Object.assign({}, byId, { sources: [{ enabled: true, country: "TH", source: "/var/th/x.log", pattern: "/th/", raw: false }] })).split("\n");
+assert.ok(byIdJson.indexOf(`| where in(SessionId, "${SID1}", "${SID2}")`) > byIdJson.indexOf("| eval SessionId=coalesce(RawSessionId, JsonTraceId)"));
+assert.ok(byIdJson.indexOf(`| where in(SessionId, "${SID1}", "${SID2}")`) < byIdJson.indexOf("| sort 0 _time SortSequence source _cd"));
+// Terms mode is unchanged; Application Trace queries ignore API Trace's search-by.
+assert.ok(!S.buildQuery(Object.assign({}, byId, { searchBy: "terms" })).includes("where in(SessionId"));
+assert.ok(!S.buildSessionQuery(Object.assign({}, sessCfg, { searchBy: "session", sessionIds: [SID1] })).includes(SID1));
+assert.ok(!S.buildApiListQuery(Object.assign({}, apiCfg, { searchBy: "session", sessionIds: [SID2] }), [SID1]).includes(SID2));
+
+// Compare API, Response side: its own terms; the Request side stays the default.
+const sides = Object.assign({}, cmpCfg, { compareResponseTerms: ["Response body", "APP-1"] });
+assert.deepStrictEqual(S.DEFAULT_CONFIG.compareResponseTerms, ["Response body"]);
+assert.strictEqual(S.DEFAULT_CONFIG.compareSide, "request");
+assert.strictEqual(S.buildCompareQuery(sides, [SID1], "response").split("\n")[1], '"Response body" "APP-1"');
+assert.strictEqual(S.buildCompareQuery(sides, [SID1], "request").split("\n")[1], '"Request body" "APP-1"');
+assert.strictEqual(S.buildCompareQuery(sides, [SID1]), S.buildCompareQuery(sides, [SID1], "request"));
+assert.strictEqual(S.buildCompareQuery(Object.assign({}, sides, { compareResponseTerms: [""] }), [SID1], "response"), "");
+assert.strictEqual(S.compareTermsKey("response"), "compareResponseTerms");
+
 console.log("splunk.test.js: all passed");

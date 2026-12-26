@@ -15,7 +15,7 @@
           <circle cx="12" cy="12" r="3"/>
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
         </svg>
-        <span>Splunk Setup</span>
+        <span>Setup</span>
       </button>
       <button class="tab" role="tab" id="tab-trace" data-tab="trace" aria-controls="panel-trace">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -40,15 +40,6 @@
           </svg>
           <span>Splunk Search</span>
         </button>
-        <button class="tab sub" role="tab" id="tab-masking" data-tab="masking" aria-controls="panel-masking">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/>
-            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/>
-            <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/>
-            <line x1="1" y1="1" x2="23" y2="23"/>
-          </svg>
-          <span>Data Masking</span>
-        </button>
         <button class="tab sub" role="tab" id="tab-analysis" data-tab="analysis" aria-controls="panel-analysis">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="11" cy="11" r="7"/>
@@ -63,9 +54,21 @@
         <div class="card">
           <h2>Splunk Search</h2>
           <div>
-            <label id="terms-label">Extra search terms <span class="hint">(optional; each is added in "quotes", all must match)</span></label>
-            <ul id="term-rows" class="term-list" aria-labelledby="terms-label"></ul>
-            <button id="term-add" class="ghost" type="button">+ Add term</button>
+            <fieldset class="mode">
+              <legend>Search by</legend>
+              <label class="radio"><input type="radio" name="search-by" value="terms"> Search Terms</label>
+              <label class="radio"><input type="radio" name="search-by" value="session"> Session Id</label>
+            </fieldset>
+            <div id="by-terms">
+              <label id="terms-label">Extra Search Terms</label>
+              <ul id="term-rows" class="term-list" aria-labelledby="terms-label"></ul>
+              <button id="term-add" class="ghost" type="button">+ Add term</button>
+            </div>
+            <div id="by-session" hidden>
+              <label id="sid-label">Session Ids</label>
+              <ul id="sid-rows" class="term-list" aria-labelledby="sid-label"></ul>
+              <button id="sid-add" class="ghost" type="button">+ Add Session Id</button>
+            </div>
           </div>
 
           <div class="fields spaced">
@@ -106,67 +109,78 @@
           </div>
           <p id="run-msg" class="run-msg" role="status" hidden></p>
 
-          <div class="uri-box spaced">
+          <div class="uri-box spaced more-box">
             <div class="box-head">
-              <label class="radio"><input type="checkbox" id="uri-enabled"> <strong>Also get the URI list</strong> <span class="hint">(second search, matched to API Analysis)</span></label>
-              <button id="uri-toggle" class="ghost toggle small" type="button" aria-expanded="true" aria-controls="uri-fields">
+              <strong>Query Setup</strong>
+              <button id="more-toggle" class="ghost toggle small" type="button" aria-expanded="false" aria-controls="more-fields">
                 <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-                <span>Hide</span>
+                <span>Show</span>
               </button>
             </div>
-            <div id="uri-fields" class="uri-fields">
-              <label id="uri-terms-label">URI search terms <span class="hint">(added after the extra terms, in "quotes")</span></label>
-              <ul id="uri-term-rows" class="term-list" aria-labelledby="uri-terms-label"></ul>
-              <button id="uri-term-add" class="ghost" type="button">+ Add term</button>
-              <label for="uri-pipeline" class="spaced">Pipeline <span class="hint">(appended as typed)</span></label>
-              <input id="uri-pipeline" type="text" spellcheck="false">
-            </div>
-          </div>
-
-          <div class="uri-box spaced">
-            <div class="box-head">
-              <label class="radio"><input type="checkbox" id="perf-enabled"> <strong>Also get the overall performance</strong> <span class="hint">(timing search, shown above the URI List)</span></label>
-              <button id="perf-toggle" class="ghost toggle small" type="button" aria-expanded="true" aria-controls="perf-fields">
-                <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-                <span>Hide</span>
-              </button>
-            </div>
-            <div id="perf-fields" class="uri-fields">
-              <label id="perf-terms-label">Performance search terms <span class="hint">(added after the extra terms, in "quotes")</span></label>
-              <ul id="perf-term-rows" class="term-list" aria-labelledby="perf-terms-label"></ul>
-              <button id="perf-term-add" class="ghost" type="button">+ Add term</button>
-              <label for="perf-pipeline" class="spaced">Pipeline <span class="hint">(appended as typed)</span></label>
-              <input id="perf-pipeline" type="text" spellcheck="false">
-            </div>
-          </div>
-
-          <div class="uri-box spaced">
-            <div class="box-head">
-              <strong>Query</strong>
-              <button id="query-toggle" class="ghost toggle small" type="button" aria-expanded="true" aria-controls="query-fields">
-                <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-                <span>Hide</span>
-              </button>
-            </div>
-            <div id="query-fields" class="uri-fields">
-              <div class="card-head spaced">
-                <label for="spl-query">Generated query <span class="hint">(log extract)</span></label>
-                <button id="spl-copy" class="ghost" type="button">Copy</button>
-              </div>
-              <pre id="spl-query" class="query" tabindex="0"></pre>
-              <div id="uri-query-box">
-                <div class="card-head spaced">
-                  <label for="uri-query">URI list query</label>
-                  <button id="uri-copy" class="ghost" type="button">Copy</button>
+            <div id="more-fields" class="uri-fields" hidden>
+              <div class="uri-box spaced">
+                <div class="box-head">
+                  <label class="radio"><input type="checkbox" id="uri-enabled"> <strong>Also get the URI list</strong> <span class="hint">(second search, matched to API Analysis)</span></label>
+                  <button id="uri-toggle" class="ghost toggle small" type="button" aria-expanded="true" aria-controls="uri-fields">
+                    <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                    <span>Hide</span>
+                  </button>
                 </div>
-                <pre id="uri-query" class="query" tabindex="0"></pre>
-              </div>
-              <div id="perf-query-box">
-                <div class="card-head spaced">
-                  <label for="perf-query">Performance query</label>
-                  <button id="perf-copy" class="ghost" type="button">Copy</button>
+                <div id="uri-fields" class="uri-fields">
+                  <label id="uri-terms-label">URI search terms <span class="hint">(added after the extra terms or Session Ids, in "quotes")</span></label>
+                  <ul id="uri-term-rows" class="term-list" aria-labelledby="uri-terms-label"></ul>
+                  <button id="uri-term-add" class="ghost" type="button">+ Add term</button>
+                  <label for="uri-pipeline" class="spaced">Pipeline <span class="hint">(appended as typed)</span></label>
+                  <input id="uri-pipeline" type="text" spellcheck="false">
                 </div>
-                <pre id="perf-query" class="query" tabindex="0"></pre>
+              </div>
+
+              <div class="uri-box spaced">
+                <div class="box-head">
+                  <label class="radio"><input type="checkbox" id="perf-enabled"> <strong>Also get the overall performance</strong> <span class="hint">(timing search, shown above the URI List)</span></label>
+                  <button id="perf-toggle" class="ghost toggle small" type="button" aria-expanded="true" aria-controls="perf-fields">
+                    <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                    <span>Hide</span>
+                  </button>
+                </div>
+                <div id="perf-fields" class="uri-fields">
+                  <label id="perf-terms-label">Performance search terms <span class="hint">(added after the extra terms or Session Ids, in "quotes")</span></label>
+                  <ul id="perf-term-rows" class="term-list" aria-labelledby="perf-terms-label"></ul>
+                  <button id="perf-term-add" class="ghost" type="button">+ Add term</button>
+                  <label for="perf-pipeline" class="spaced">Pipeline <span class="hint">(appended as typed)</span></label>
+                  <input id="perf-pipeline" type="text" spellcheck="false">
+                </div>
+              </div>
+
+              <div class="uri-box spaced">
+                <div class="box-head">
+                  <strong>Query</strong>
+                  <button id="query-toggle" class="ghost toggle small" type="button" aria-expanded="true" aria-controls="query-fields">
+                    <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                    <span>Hide</span>
+                  </button>
+                </div>
+                <div id="query-fields" class="uri-fields">
+                  <div class="card-head spaced">
+                    <label for="spl-query">Generated query <span class="hint">(log extract)</span></label>
+                    <button id="spl-copy" class="ghost" type="button">Copy</button>
+                  </div>
+                  <pre id="spl-query" class="query" tabindex="0"></pre>
+                  <div id="uri-query-box">
+                    <div class="card-head spaced">
+                      <label for="uri-query">URI list query</label>
+                      <button id="uri-copy" class="ghost" type="button">Copy</button>
+                    </div>
+                    <pre id="uri-query" class="query" tabindex="0"></pre>
+                  </div>
+                  <div id="perf-query-box">
+                    <div class="card-head spaced">
+                      <label for="perf-query">Performance query</label>
+                      <button id="perf-copy" class="ghost" type="button">Copy</button>
+                    </div>
+                    <pre id="perf-query" class="query" tabindex="0"></pre>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -189,53 +203,6 @@
               <thead id="results-head"></thead>
               <tbody id="results-body"></tbody>
             </table>
-          </div>
-        </div>
-      </section>
-
-      <section class="panel" role="tabpanel" id="panel-masking" aria-labelledby="tab-masking" hidden>
-        <div class="card">
-          <div class="card-head">
-            <h2>Masking Rules</h2>
-            <button id="mask-reset" class="ghost" type="button">Reset to presets</button>
-          </div>
-          <table class="src-table mask-table">
-            <thead>
-              <tr>
-                <th class="col-on"><input type="checkbox" id="mask-all" aria-label="Use all rules"></th>
-                <th class="col-type">Match by</th>
-                <th>JSON key / XML tag / Exact text</th>
-                <th class="col-mode">Masking mode</th>
-                <th class="col-act"><span class="sr-only">Remove</span></th>
-              </tr>
-            </thead>
-            <tbody id="mask-rows"></tbody>
-          </table>
-          <div class="row-actions">
-            <button id="mask-add" class="ghost" type="button">+ Add rule</button>
-            <span id="mask-summary" class="hint"></span>
-          </div>
-        </div>
-
-        <div class="card">
-          <h2>Masking Modes</h2>
-          <table class="results-table modes-table">
-            <thead><tr><th>Mode</th><th>Example</th><th>Good for</th></tr></thead>
-            <tbody id="mode-rows"></tbody>
-          </table>
-        </div>
-
-        <div class="card">
-          <h2>Try It</h2>
-          <div class="fields try-grid">
-            <div>
-              <label for="mask-in">Sample text <span class="hint">(not saved)</span></label>
-              <textarea id="mask-in" rows="9" spellcheck="false"></textarea>
-            </div>
-            <div>
-              <label for="mask-out">Masked</label>
-              <pre id="mask-out" class="query try-out"></pre>
-            </div>
           </div>
         </div>
       </section>
@@ -311,6 +278,27 @@
     </section>
 
     <section class="panel" role="tabpanel" id="panel-settings" aria-labelledby="tab-settings">
+      <nav class="subtabs" role="tablist" aria-label="Setup" data-group="settings">
+        <button class="tab sub" role="tab" id="tab-splunk" data-tab="splunk" aria-controls="panel-splunk">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <ellipse cx="12" cy="5" rx="8" ry="3"/>
+            <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/>
+            <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/>
+          </svg>
+          <span>Splunk</span>
+        </button>
+        <button class="tab sub" role="tab" id="tab-masking" data-tab="masking" aria-controls="panel-masking">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/>
+            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/>
+            <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/>
+            <line x1="1" y1="1" x2="23" y2="23"/>
+          </svg>
+          <span>Data Masking</span>
+        </button>
+      </nav>
+
+      <section class="panel" role="tabpanel" id="panel-splunk" aria-labelledby="tab-splunk">
       <div class="card">
         <h2>Splunk Connection</h2>
         <fieldset class="mode">
@@ -400,6 +388,54 @@
           </div>
         </div>
       </div>
+      </section>
+
+      <section class="panel" role="tabpanel" id="panel-masking" aria-labelledby="tab-masking" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h2>Masking Rules</h2>
+            <button id="mask-reset" class="ghost" type="button">Reset to presets</button>
+          </div>
+          <table class="src-table mask-table">
+            <thead>
+              <tr>
+                <th class="col-on"><input type="checkbox" id="mask-all" aria-label="Use all rules"></th>
+                <th class="col-type">Match by</th>
+                <th>JSON key / XML tag / Exact text</th>
+                <th class="col-mode">Masking mode</th>
+                <th class="col-act"><span class="sr-only">Remove</span></th>
+              </tr>
+            </thead>
+            <tbody id="mask-rows"></tbody>
+          </table>
+          <div class="row-actions">
+            <button id="mask-add" class="ghost" type="button">+ Add rule</button>
+            <span id="mask-summary" class="hint"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Masking Modes</h2>
+          <table class="results-table modes-table">
+            <thead><tr><th>Mode</th><th>Example</th><th>Good for</th></tr></thead>
+            <tbody id="mode-rows"></tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <h2>Try It</h2>
+          <div class="fields try-grid">
+            <div>
+              <label for="mask-in">Sample text <span class="hint">(not saved)</span></label>
+              <textarea id="mask-in" rows="9" spellcheck="false"></textarea>
+            </div>
+            <div>
+              <label for="mask-out">Masked</label>
+              <pre id="mask-out" class="query try-out"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
     </section>
   </main>
 
