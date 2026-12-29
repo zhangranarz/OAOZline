@@ -96,10 +96,21 @@ function buildSessionSearch(panel) {
     '  <label id="app-api-terms-label" class="spaced">API search terms <span class="hint">(each is added in "quotes", all must match; "a OR b" in one box = either)</span></label>' +
     '  <ul id="app-api-term-rows" class="term-list" aria-labelledby="app-api-terms-label"></ul>' +
     '  <button id="app-api-term-add" class="ghost" type="button">+ Add term</button>' +
+    '  <label id="app-mk-label" class="spaced">API markers <span class="hint">(a line with any of these terms is an API call; each rex takes the API, the first that matches wins; blank rex = built from the term)</span></label>' +
+    '  <div class="table-wrap"><table class="results-table mk-table" aria-labelledby="app-mk-label">' +
+    '    <thead><tr><th>Search term</th><th>rex <span class="hint">(as written in SPL)</span></th><th></th></tr></thead>' +
+    '    <tbody id="app-mk-rows"></tbody>' +
+    '  </table></div>' +
+    '  <button id="app-mk-add" class="ghost spaced" type="button">+ Add marker</button>' +
+    '  <div class="card-head spaced">' +
+    '    <label for="app-mk-eval">API eval <span id="app-mk-eval-hint" class="hint"></span></label>' +
+    '    <button id="app-mk-eval-auto" class="ghost" type="button" title="Build it from the markers again">Rebuild</button>' +
+    '  </div>' +
+    '  <input id="app-mk-eval" class="mk-eval" type="text" spellcheck="false">' +
     '  <div class="fields spaced">' +
     '    <div>' +
-    '      <label for="app-web-pattern">Web API pattern <span class="hint">(regex on API)</span></label>' +
-    '      <input id="app-web-pattern" type="text" spellcheck="false" placeholder="e.g. ^/aa/bb/api/">' +
+    '      <label for="app-web-pattern">Web API pattern <span class="hint">(regex on API; {countries} = the selected countries in small letters, e.g. (sg|my))</span></label>' +
+    '      <input id="app-web-pattern" type="text" spellcheck="false" placeholder="e.g. ^/bb/api/{countries}/">' +
     '    </div>' +
     '    <div>' +
     '      <label for="app-web-label">Direction when it matches</label>' +
@@ -559,8 +570,14 @@ function createTrace(o) {
           if (!Array.isArray(cfg.terms)) merged.terms = [String(cfg.filter || "")];
           delete merged.filter;
           if (!merged.terms.length) merged.terms = [""];
-          // API list: the old "URI" term now also finds "URL=" and "Pattern=" lines.
-          if (Array.isArray(merged.apiTerms)) merged.apiTerms = merged.apiTerms.map((t) => (String(t).trim() === "URI" ? "URI OR URL= OR Pattern=" : t));
+          // API list: the older built-in "URI ..." term is now the API markers table.
+          // Web API pattern: the old default becomes the one that follows the selected countries.
+          if (String(merged.webApiPattern || "").trim() === "^/aa/bb/api/") merged.webApiPattern = S.DEFAULT_CONFIG.webApiPattern;
+          // URI list: the old "URI" term is now the URI markers table.
+          if (Array.isArray(merged.uriTerms)) merged.uriTerms = merged.uriTerms.filter((t) => String(t).trim() !== "URI");
+          delete merged.uriPipeline;
+          const OLD_API_TERMS = ["URI", "URI OR URL= OR Pattern=", "URI OR URL= OR Pattern= OR requestUri ="];
+          if (Array.isArray(merged.apiTerms)) merged.apiTerms = merged.apiTerms.filter((t) => !OLD_API_TERMS.includes(String(t).trim()));
           return merged;
         }
       }
@@ -647,6 +664,77 @@ function createTrace(o) {
     });
   }
 
+  /*
+   * Markers editor (URI list, API list): rows of search term + rex, and the "| eval <target>="
+   * line under them. ids: id stem of the table body (<ids>-rows), add button (<ids>-add),
+   * eval box (<ids>-eval, -eval-hint, -eval-auto). The eval box shows the line built from the
+   * markers until edited (splCfg[evalKey]); blank or Rebuild = built again.
+   */
+  function markerEditor(c) {
+    const suffix = "_" + c.target;
+    const built = (term) => S.markerRex({ term }, suffix) || "built from the search term";
+    const renderEval = () => {
+      const own = String(splCfg[c.evalKey] || "").trim();
+      const box = $(c.ids + "-eval");
+      if (document.activeElement !== box) box.value = own || c.auto(qcfg());
+      box.placeholder = c.auto(qcfg());
+      $(c.ids + "-eval-hint").textContent = own ? "(edited: used as typed; Rebuild to follow the markers again)" : "(built from the markers; edit to change)";
+      $(c.ids + "-eval-auto").hidden = !own;
+    };
+    const changed = () => { onSplunkChange(); renderEval(); };
+    const render = () => {
+      if (!Array.isArray(splCfg[c.key])) splCfg[c.key] = S.clone(S.DEFAULT_CONFIG[c.key]);
+      const body = $(c.ids + "-rows");
+      body.textContent = "";
+      splCfg[c.key].forEach((m, i) => {
+        const tr = el("tr");
+        const term = el("input");
+        term.type = "text";
+        term.spellcheck = false;
+        term.value = m.term || "";
+        term.placeholder = "e.g. requestUri =";
+        term.setAttribute("aria-label", c.target + " marker " + (i + 1) + " search term");
+        const rex = el("input");
+        rex.type = "text";
+        rex.spellcheck = false;
+        rex.value = m.rex || "";
+        rex.placeholder = built(m.term);
+        rex.setAttribute("aria-label", c.target + " marker " + (i + 1) + " rex");
+        term.addEventListener("input", () => { m.term = term.value; rex.placeholder = built(m.term); changed(); });
+        rex.addEventListener("input", () => { m.rex = rex.value; changed(); });
+        const del = el("button", "icon-btn");
+        del.type = "button";
+        del.title = "Remove marker";
+        del.setAttribute("aria-label", "Remove " + c.target + " marker " + (i + 1));
+        del.innerHTML = TRASH_SVG;
+        del.addEventListener("click", () => { splCfg[c.key].splice(i, 1); render(); changed(); });
+        const td1 = el("td", "mk-term"), td2 = el("td", "mk-rex"), td3 = el("td", "pick");
+        td1.appendChild(term);
+        td2.appendChild(rex);
+        td3.appendChild(del);
+        tr.append(td1, td2, td3);
+        body.appendChild(tr);
+      });
+    };
+    $(c.ids + "-add").addEventListener("click", () => {
+      splCfg[c.key].push({ term: "", rex: "" });
+      render();
+      changed();
+      const inputs = $(c.ids + "-rows").querySelectorAll(".mk-term input");
+      inputs[inputs.length - 1].focus();
+    });
+    $(c.ids + "-eval").addEventListener("input", (e) => {
+      const v = e.target.value.trim();
+      splCfg[c.evalKey] = v === c.auto(qcfg()) ? "" : v; // typing it back as built = not edited
+      changed();
+    });
+    $(c.ids + "-eval").addEventListener("blur", renderEval);
+    $(c.ids + "-eval-auto").addEventListener("click", () => { splCfg[c.evalKey] = ""; changed(); });
+    render();
+    renderEval();
+    listeners.push(renderEval); // e.g. a source change on another tab
+  }
+
   // Editable list of quoted search terms, stored in splCfg[key].
   const TERM_LISTS = {
     terms: { ul: "term-rows", first: "e.g. Session Id or Trace Id", other: "Another term", name: "Search term" },
@@ -715,7 +803,6 @@ function createTrace(o) {
     $("spl-json-level").value = splCfg.jsonLevelField || "";
     $("spl-to").value = splCfg.to || "";
     $("uri-enabled").checked = splCfg.uriEnabled !== false;
-    $("uri-pipeline").value = splCfg.uriPipeline || "";
     $("perf-enabled").checked = splCfg.perfEnabled !== false;
     $("perf-pipeline").value = splCfg.perfPipeline || "";
     renderSourceRows();
@@ -858,7 +945,7 @@ function createTrace(o) {
   });
   $("uri-term-add").addEventListener("click", () => addTerm("uriTerms"));
   $("uri-enabled").addEventListener("change", (e) => { splCfg.uriEnabled = e.target.checked; onSplunkChange(); });
-  $("uri-pipeline").addEventListener("input", (e) => { splCfg.uriPipeline = e.target.value; onSplunkChange(); });
+  markerEditor({ ids: "uri-mk", key: "uriMarkers", evalKey: "uriEval", target: "URI", auto: S.autoUriEval });
   $("perf-term-add").addEventListener("click", () => addTerm("perfTerms"));
   $("perf-enabled").addEventListener("change", (e) => { splCfg.perfEnabled = e.target.checked; onSplunkChange(); });
   $("perf-pipeline").addEventListener("input", (e) => { splCfg.perfPipeline = e.target.value; onSplunkChange(); });
@@ -1820,6 +1907,7 @@ function createTrace(o) {
     $("cmp-mask").addEventListener("change", () => { if (cmpLast) renderCompare(); });
     $("sess-term-add").addEventListener("click", () => addTerm("sessionTerms"));
     $("api-term-add").addEventListener("click", () => addTerm("apiTerms"));
+    markerEditor({ ids: "mk", key: "apiMarkers", evalKey: "apiEval", target: "API", auto: S.autoApiEval });
     $("web-pattern").addEventListener("input", (e) => { splCfg.webApiPattern = e.target.value; onSplunkChange(); });
     $("web-label").addEventListener("input", (e) => { splCfg.webApiLabel = e.target.value; onSplunkChange(); });
     $("be-prefix").addEventListener("input", (e) => { splCfg.beApiPrefix = e.target.value; onSplunkChange(); });

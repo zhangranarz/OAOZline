@@ -331,6 +331,13 @@
    */
   function mapUris(items, calls) {
     const norm = (u) => String(u || "").trim();
+    // A URI list row may give the whole URL or just the path (URL=, Pattern= lines): a path
+    // matches a call whose URL has that path (after the host).
+    const sameUri = (callUri, rowUri) => {
+      const c = norm(callUri);
+      if (c === rowUri) return true;
+      return rowUri[0] === "/" && c.replace(/^https?:\/\/[^/]+/i, "") === rowUri;
+    };
     const rows = (items || []).map((it, i) => ({ time: it.time, uri: norm(it.uri), i }))
       .filter((r) => r.uri)
       .sort((a, b) => {
@@ -343,7 +350,7 @@
       let best = -1;
       let bestGap = Infinity;
       (calls || []).forEach((c, ci) => {
-        if (used.has(ci) || norm(c.uri) !== r.uri) return;
+        if (used.has(ci) || !sameUri(c.uri, r.uri)) return;
         const gap = isNaN(r.time) || isNaN(c.startTime) ? ci : Math.abs(c.startTime - r.time);
         if (gap < bestGap) { bestGap = gap; best = ci; }
       });

@@ -630,4 +630,10 @@ assert.strictEqual(cc[2].parts.response.body, '{"ok":true}');
 // One side only: the other is not there at all.
 assert.deepStrictEqual(Object.keys(T.compareColumns(["S1"], { response: [{ SessionId: "S1", Message: "x" }] })[0].parts), ["response"]);
 
+// mapUris: a path row (URL=, Pattern= lines) matches the call with that path after the host.
+const pc = (uri, t) => ({ uri, startTime: t, begun: true, complete: { request: true, response: true }, request: {}, response: {} });
+const pathCalls = [pc("https://api.example.test/aa/create", 100), pc("https://api.example.test/aa/status?x=1", 200)];
+const pm = T.mapUris([{ time: 200, uri: "/aa/status?x=1" }, { time: 100, uri: "https://api.example.test/aa/create" }, { time: 300, uri: "/aa/other" }], pathCalls);
+assert.deepStrictEqual(pm.map((r) => [r.uri, r.call]), [["https://api.example.test/aa/create", 0], ["/aa/status?x=1", 1], ["/aa/other", -1]]);
+
 console.log("trace.test.js: all passed");

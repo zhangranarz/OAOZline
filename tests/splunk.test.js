@@ -31,26 +31,41 @@ assert.strictEqual(S.buildSearch({ sources: [], earliest: "" }), "");
 assert.notStrictEqual(d.sources, S.DEFAULT_CONFIG.sources);
 assert.strictEqual(S.DEFAULT_CONFIG.sources.length, 3);
 
-// URI list query: default terms + corrected rex pipeline.
+// URI list query: terms + URI terms, the URI markers OR-ed, URI from the Message (the URI marker keeps the URL).
 const u = S.clone(S.DEFAULT_CONFIG);
 u.terms = ["AAAAAAAAA"];
 assert.strictEqual(S.buildSearch(u), 'source="/var/sg/log/pods/spl-banking-*log" earliest=-24h "AAAAAAAAA"');
-assert.strictEqual(S.buildUriQuery(u),
-  'source="/var/sg/log/pods/spl-banking-*log" earliest=-24h "AAAAAAAAA" "/api/" "URI" ' +
-  '| rex field=_raw "(?i)\\bURI\\s*:\\s*(?<URI>https?://[^\\s\\]\\}\\"]+)" | table _time URI');
-// The default rex really extracts the URI from a RequestLogging line.
-const rexBody = /rex field=_raw "(.*)" \| table/.exec(S.DEFAULT_CONFIG.uriPipeline)[1]
-  .replace(/\\"/g, '"').replace("(?i)", "").replace("(?<URI>", "(?<URI>");
-const re = new RegExp(rexBody, "i");
+assert.strictEqual(S.buildUriQuery(u), [
+  'source="/var/sg/log/pods/spl-banking-*log" earliest=-24h "AAAAAAAAA" "/api/"',
+  '("URI" OR "URL=" OR "Pattern=" OR "requestUri =")',
+  "| spath path=message output=JsonMessage",
+  "| eval Message=coalesce(JsonMessage, _raw)",
+  '| rex field=Message "(?i)\\bURI\\s*:\\s*(?<URI_URI>https?://[^\\s\\]\\}\\",]+)"',
+  '| rex field=Message "(?i)\\bURL\\s*=\\s*(?<URL_URI>/[^\\s\\]\\}\\",]+)"',
+  '| rex field=Message "(?i)\\bPattern\\s*=\\s*(?<Pattern_URI>/[^\\s\\]\\}\\",]+)"',
+  '| rex field=Message "(?i)\\brequestUri\\s*=\\s*(?<RequestUri_URI>/[^\\s\\]\\}\\",]+)"',
+  "| eval URI=coalesce(URI_URI, URL_URI, Pattern_URI, RequestUri_URI)",
+  "| where isnotnull(URI)",
+  "| table _time URI",
+].join("\n"));
+// The URI marker's rex really takes the whole URL from a RequestLogging line.
+const uriRe = new RegExp(S.DEFAULT_CONFIG.uriMarkers[0].rex.replace(/\\"/g, '"').replace("(?i)", ""), "i");
 const line = "10/03/26.302 [Default] info [DemoApp] [t] [s] c.e.RequestLogging - URI : https://api.example.test/create";
-assert.strictEqual(re.exec(line).groups.URI, "https://api.example.test/create");
-assert.strictEqual(re.exec('Headers : [x]body:{"u":"URI : https://h.test/a"}').groups.URI, "https://h.test/a");
-// Pipeline without a leading "|" gets one; blank pipeline adds nothing; no source -> empty.
-assert.strictEqual(S.buildUriQuery(Object.assign({}, u, { uriPipeline: "table _time" })).endsWith('"URI" | table _time'), true);
-assert.strictEqual(S.buildUriQuery(Object.assign({}, u, { uriPipeline: "  " })).endsWith('"URI"'), true);
+assert.strictEqual(uriRe.exec(line).groups.URI_URI, "https://api.example.test/create");
+assert.strictEqual(uriRe.exec('Headers : [x]body:{"u":"URI : https://h.test/a"}').groups.URI_URI, "https://h.test/a");
+// One more URI marker: one more term, rex and coalesce field; the URI eval can be edited.
+const uMore = S.buildUriQuery(Object.assign({}, u, { uriMarkers: S.DEFAULT_CONFIG.uriMarkers.concat([{ term: "endpoint :", rex: "" }]) })).split("\n");
+assert.strictEqual(uMore[1], '("URI" OR "URL=" OR "Pattern=" OR "requestUri =" OR "endpoint :")');
+assert.ok(uMore.includes('| rex field=Message "(?i)\\bendpoint\\s*:\\s*(?<Endpoint_URI>/[^\\s\\]\\}\\",]+)"'));
+assert.ok(uMore.includes("| eval URI=coalesce(URI_URI, URL_URI, Pattern_URI, RequestUri_URI, Endpoint_URI)"));
+assert.ok(S.buildUriQuery(Object.assign({}, u, { uriEval: "eval URI=URI_URI" })).includes("\n| eval URI=URI_URI\n| where"));
+assert.strictEqual(S.autoUriEval(u), "| eval URI=coalesce(URI_URI, URL_URI, Pattern_URI, RequestUri_URI)");
+// No JSON message field: the raw line; no source -> empty.
+assert.ok(S.buildUriQuery(Object.assign({}, u, { jsonMessageField: "" })).includes('"requestUri =")\n| eval Message=_raw\n'));
 assert.strictEqual(S.buildUriQuery(Object.assign({}, u, { sources: [] })), "");
 // Old saved configs without uri fields still work.
-assert.strictEqual(S.buildUriQuery({ earliest: "", sources: [{ source: "/x" }], terms: ["S1"] }), 'source="/x" "S1"');
+assert.strictEqual(S.buildUriQuery({ earliest: "", sources: [{ source: "/x" }], terms: ["S1"] }),
+  'source="/x" "S1"\n| eval Message=_raw\n| eval URI=null()\n| where isnotnull(URI)\n| table _time URI');
 
 // Overall performance query: default terms + corrected rex pipeline.
 assert.strictEqual(S.buildPerfQuery(u),
@@ -189,7 +204,7 @@ const apiCfg = Object.assign(S.clone(sessCfg), {
 const SID1 = "0123456789abcdef0123456789abcdef", SID2 = "fedcba9876543210fedcba9876543210";
 assert.strictEqual(S.buildApiListQuery(apiCfg, [SID1, SID2]), [
   '(source="/var/sg/log/pods/spl-banking-*log" OR source="/var/my/log/pods/spl-banking-*log") earliest=-24h',
-  '"/api" ("URI" OR "URL=" OR "Pattern=")',
+  '"/api" ("URI" OR "URL=" OR "Pattern=" OR "requestUri =")',
   '| eval Country=case(match(source,"/sg/"), "SG", match(source,"/my/"), "MY", true(), "Other")',
   "| spath path=traceId output=JsonTraceId",
   "| spath path=sequence output=LogSequence",
@@ -200,10 +215,11 @@ assert.strictEqual(S.buildApiListQuery(apiCfg, [SID1, SID2]), [
   '| rex field=Message "(?i)\\bURI\\s*:\\s*https?://[^/]+(?<URI_API>/[^\\s\\]\\}\\",]+)"',
   '| rex field=Message "(?i)\\bURL\\s*=\\s*(?<URL_API>/[^\\s\\]\\}\\",]+)"',
   '| rex field=Message "(?i)\\bPattern\\s*=\\s*(?<Pattern_API>/[^\\s\\]\\}\\",]+)"',
-  "| eval API=coalesce(URI_API, URL_API, Pattern_API)",
+  '| rex field=Message "(?i)\\brequestUri\\s*=\\s*(?<RequestUri_API>/[^\\s\\]\\}\\",]+)"',
+  "| eval API=coalesce(URI_API, URL_API, Pattern_API, RequestUri_API)",
   '| rex field=API "^/(?<ServiceName>[^/]+)"',
-  '| eval ServiceName=if(match(API, "(?i)/auth/token(?:/|$)"), ServiceName . "[CAA]", ServiceName)',
-  '| eval Direction=if(match(API, "^/aa/bb/api/"), "WEB -> BE", "BE -> " . upper(ServiceName))',
+  '| eval ServiceName=if(match(API, "(?i)/auth/token(?:[/?]|$)"), ServiceName . "[CAA]", ServiceName)',
+  '| eval Direction=if(match(API, "^/bb/api/(sg|my)/"), "WEB -> BE", "BE -> " . upper(ServiceName))',
   "| where isnotnull(SessionId) AND isnotnull(API)",
   '| eval SortSequence=if(Country="MY", tonumber(LogSequence), null())',
   '| where in(SessionId, "' + SID1 + '", "' + SID2 + '")',
@@ -218,7 +234,7 @@ assert.ok(rawApi.includes('| eval Direction="BE -> " . upper(ServiceName)\n'));
 assert.ok(rawApi.includes("| where in(SessionId, <Session Ids from the first query>)\n| sort 0 _time source _cd"));
 // The direction label of web calls can be changed; blank falls back to "WEB -> BE".
 assert.ok(S.buildApiListQuery(Object.assign({}, apiCfg, { webApiLabel: "UI -> GATEWAY" }), [SID1])
-  .includes('| eval Direction=if(match(API, "^/aa/bb/api/"), "UI -> GATEWAY", "BE -> " . upper(ServiceName))\n'));
+  .includes('| eval Direction=if(match(API, "^/bb/api/(sg|my)/"), "UI -> GATEWAY", "BE -> " . upper(ServiceName))\n'));
 assert.ok(S.buildApiListQuery(Object.assign({}, apiCfg, { webApiLabel: " " }), [SID1]).includes('"WEB -> BE", "BE -> "'));
 // The text before the service name can be changed too, or left out.
 assert.ok(S.buildApiListQuery(Object.assign({}, apiCfg, { beApiPrefix: "SVC: " }), [SID1])
@@ -271,7 +287,7 @@ assert.strictEqual(byIdQ[byIdQ.indexOf("| eval Level=upper(RawLevel)") + 1], `| 
 assert.strictEqual(byIdQ[byIdQ.length - 3], "| sort 0 _time source _cd");
 // One id: no brackets. URI and performance queries search for the ids, not the extra terms.
 assert.ok(S.buildQuery(Object.assign({}, byId, { sessionIds: [SID1] })).startsWith(`source="/var/sg/log/pods/spl-banking-*log" earliest=-24h "${SID1}"\n`));
-assert.ok(S.buildUriQuery(byId).startsWith(`source="/var/sg/log/pods/spl-banking-*log" earliest=-24h ("${SID1}" OR "${SID2}") "/api/" "URI" | rex`));
+assert.ok(S.buildUriQuery(byId).startsWith(`source="/var/sg/log/pods/spl-banking-*log" earliest=-24h ("${SID1}" OR "${SID2}") "/api/"\n("URI" OR`));
 assert.ok(!S.buildPerfQuery(byId).includes("not used"));
 // JSON rows: the filter comes after SessionId is worked out, before the sort.
 const byIdJson = S.buildQuery(Object.assign({}, byId, { sources: [{ enabled: true, country: "TH", source: "/var/th/x.log", pattern: "/th/", raw: false }] })).split("\n");
@@ -293,7 +309,7 @@ assert.strictEqual(S.buildCompareQuery(Object.assign({}, sides, { compareRespons
 assert.strictEqual(S.compareTermsKey("response"), "compareResponseTerms");
 
 // API list terms: "a OR b" in one term is an OR group; plain terms stay quoted alone.
-const orQ = (t) => S.buildApiListQuery(Object.assign({}, apiCfg, { apiTerms: t }), [SID1]).split("\n")[1];
+const orQ = (t) => S.buildApiListQuery(Object.assign({}, apiCfg, { apiTerms: t, apiMarkers: [] }), [SID1]).split("\n")[1];
 assert.strictEqual(orQ(["/api", ' URI  OR "URL=" OR Pattern= ']), '"/api" ("URI" OR "URL=" OR "Pattern=")');
 assert.strictEqual(orQ(["ORDER", "x or y"]), '"ORDER" "x or y"'); // only " OR " in capitals splits
 // The rex patterns match the three log styles (Splunk's (?<name>) is JS's (?<name>) too).
@@ -303,11 +319,55 @@ const apiOf = (msg) => { for (const re of apiRex) { const m = re.exec(msg); if (
 assert.strictEqual(apiOf('URI : https://api.example.test/cardsvc/v1/check?x=1, "Method"'), "/cardsvc/v1/check?x=1");
 assert.strictEqual(apiOf("call done URL=/aa/bb/api/apply status=200"), "/aa/bb/api/apply");
 assert.strictEqual(apiOf('{"Pattern=/items/{id}"}'), "/items/{id");
+assert.strictEqual(apiOf('handled requestUri = /aa/bb/api/status?x=1, "status"'), "/aa/bb/api/status?x=1");
 assert.strictEqual(apiOf("no api here"), null);
 
-// The token test: /auth/token at the end or followed by "/", any case.
-const tokenRe = /\/auth\/token(?:\/|$)/i;
-assert.ok(tokenRe.test("/cardsvc/auth/token") && tokenRe.test("/cardsvc/AUTH/Token/refresh"));
-assert.ok(!tokenRe.test("/cardsvc/auth/tokens") && !tokenRe.test("/cardsvc/auth/token?x=1"));
+// The token test: /auth/token at the end or followed by "/" or "?", any case.
+const tokenRe = /\/auth\/token(?:[/?]|$)/i;
+assert.ok(tokenRe.test("/cardsvc/auth/token") && tokenRe.test("/cardsvc/AUTH/Token/refresh") && tokenRe.test("/cardsvc/auth/token?x=1"));
+assert.ok(!tokenRe.test("/cardsvc/auth/tokens"));
+
+// API markers: one more marker = one more term in the OR group, one more rex, one more coalesce field.
+assert.deepStrictEqual(S.DEFAULT_CONFIG.apiTerms, ["/api"]);
+const mk = (markers) => S.buildApiListQuery(Object.assign({}, apiCfg, { apiMarkers: markers }), [SID1]).split("\n");
+const more = mk(S.DEFAULT_CONFIG.apiMarkers.concat([{ term: "endpoint :", rex: "" }]));
+assert.strictEqual(more[1], '"/api" ("URI" OR "URL=" OR "Pattern=" OR "requestUri =" OR "endpoint :")');
+assert.ok(more.includes('| rex field=Message "(?i)\\bendpoint\\s*:\\s*(?<Endpoint_API>/[^\\s\\]\\}\\",]+)"'));
+assert.ok(more.includes("| eval API=coalesce(URI_API, URL_API, Pattern_API, RequestUri_API, Endpoint_API)"));
+// Own rex: used as written, its named group goes into coalesce. Blank rows are left out.
+const own = mk([{ term: "URL=", rex: "" }, { term: " ", rex: " " }, { term: "svc", rex: '(?i)svc\\s+(?<Svc_API>/\\S+)' }]);
+assert.strictEqual(own[1], '"/api" ("URL=" OR "svc")');
+assert.ok(own.includes('| rex field=Message "(?i)svc\\s+(?<Svc_API>/\\S+)"'));
+assert.ok(own.includes("| eval API=coalesce(URL_API, Svc_API)"));
+// One marker: no OR brackets, no coalesce. None: API is null.
+const oneMk = mk([{ term: "URL=", rex: "" }]);
+assert.strictEqual(oneMk[1], '"/api" "URL="');
+assert.ok(oneMk.includes("| eval API=URL_API"));
+assert.ok(mk([]).includes("| eval API=null()"));
+// markerRex: separator from the term ("URI" alone takes ":" or "="), field name capitalised, specials escaped.
+assert.strictEqual(S.markerRex({ term: "URI" }), '(?i)\\bURI\\s*[:=]\\s*(?<URI_API>/[^\\s\\]\\}\\",]+)');
+assert.strictEqual(S.markerRex({ term: "x.y=" }), '(?i)\\bx\\.y\\s*=\\s*(?<Xy_API>/[^\\s\\]\\}\\",]+)');
+assert.strictEqual(S.markerRex({ term: "=" }), "");
+assert.deepStrictEqual(S.apiMarkers({ apiMarkers: [{ term: '"URL="', rex: "" }] }).map((m) => [m.term, m.field]), [["URL=", "URL_API"]]);
+
+// Web API pattern: {countries} = the selected countries in small letters.
+assert.strictEqual(S.DEFAULT_CONFIG.webApiPattern, "^/bb/api/{countries}/");
+const rowsOf = (...cs) => cs.map((c) => ({ country: c }));
+assert.strictEqual(S.withCountries("^/bb/api/{countries}/", rowsOf("SG", "MY", "VN", "TH", "ID")), "^/bb/api/(sg|my|vn|th|id)/");
+assert.strictEqual(S.withCountries("^/bb/api/{countries}/", rowsOf("SG", " sg ", "")), "^/bb/api/(sg)/");
+assert.strictEqual(S.withCountries("^/bb/api/{countries}/", rowsOf("")), "^/bb/api/[a-z]+/");
+assert.strictEqual(S.withCountries("^/x/", rowsOf("SG")), "^/x/");
+const thOnly = Object.assign({}, apiCfg, { sources: [{ enabled: true, country: "TH", source: "/var/th/x.log", pattern: "/th/", raw: true },
+  { enabled: false, country: "VN", source: "/var/vn/x.log", pattern: "/vn/", raw: true }] });
+assert.ok(S.buildApiListQuery(thOnly, [SID1]).includes('match(API, "^/bb/api/(th)/")')); // unticked countries are left out
+
+// API eval: built from the markers until edited; the edited line is used as typed ("| " added).
+assert.strictEqual(S.autoApiEval(apiCfg), "| eval API=coalesce(URI_API, URL_API, Pattern_API, RequestUri_API)");
+assert.strictEqual(S.apiEvalLine(apiCfg), S.autoApiEval(apiCfg));
+const evalQ = (v) => S.buildApiListQuery(Object.assign({}, apiCfg, { apiEval: v }), [SID1]).split("\n");
+assert.ok(evalQ("eval API=coalesce(URL_API, URI_API)").includes("| eval API=coalesce(URL_API, URI_API)"));
+assert.ok(evalQ("| eval API=lower(coalesce(URI_API, URL_API))").includes("| eval API=lower(coalesce(URI_API, URL_API))"));
+assert.ok(evalQ("  ").includes("| eval API=coalesce(URI_API, URL_API, Pattern_API, RequestUri_API)"));
+assert.strictEqual(evalQ("eval API=URL_API").filter((l) => l.includes("eval API=")).length, 1); // replaces, not adds
 
 console.log("splunk.test.js: all passed");

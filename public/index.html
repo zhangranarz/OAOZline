@@ -130,8 +130,17 @@
                   <label id="uri-terms-label">URI search terms <span class="hint">(added after the extra terms or Session Ids, in "quotes")</span></label>
                   <ul id="uri-term-rows" class="term-list" aria-labelledby="uri-terms-label"></ul>
                   <button id="uri-term-add" class="ghost" type="button">+ Add term</button>
-                  <label for="uri-pipeline" class="spaced">Pipeline <span class="hint">(appended as typed)</span></label>
-                  <input id="uri-pipeline" type="text" spellcheck="false">
+                  <label id="uri-mk-label" class="spaced">URI markers <span class="hint">(a line with any of these terms is a URI line; each rex takes the URI, the first that matches wins; blank rex = built from the term)</span></label>
+                  <div class="table-wrap"><table class="results-table mk-table" aria-labelledby="uri-mk-label">
+                    <thead><tr><th>Search term</th><th>rex <span class="hint">(as written in SPL)</span></th><th></th></tr></thead>
+                    <tbody id="uri-mk-rows"></tbody>
+                  </table></div>
+                  <button id="uri-mk-add" class="ghost spaced" type="button">+ Add marker</button>
+                  <div class="card-head spaced">
+                    <label for="uri-mk-eval">URI eval <span id="uri-mk-eval-hint" class="hint"></span></label>
+                    <button id="uri-mk-eval-auto" class="ghost" type="button" title="Build it from the markers again">Rebuild</button>
+                  </div>
+                  <input id="uri-mk-eval" class="mk-eval" type="text" spellcheck="false">
                 </div>
               </div>
 

@@ -161,6 +161,10 @@ button.toggle[aria-expanded="false"] .icon { transform: rotate(-90deg); }
 .sess-id { font-family: ui-monospace, Consolas, monospace; }
 .api-dir { white-space: nowrap; color: var(--muted); }
 th.pick, td.pick { width: 1%; text-align: center; }
+.mk-table td { padding: 4px 6px; }
+.mk-table td.mk-term { width: 22%; }
+.mk-eval { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+.mk-table input { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
 .cmp-table td, .cmp-table th { vertical-align: top; }
 .cmp-table td.sess-id { white-space: pre-wrap; word-break: break-all; }
 .cmp-table th.cmp-col { min-width: 180px; }
