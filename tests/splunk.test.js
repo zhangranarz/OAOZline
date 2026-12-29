@@ -189,7 +189,7 @@ const apiCfg = Object.assign(S.clone(sessCfg), {
 const SID1 = "0123456789abcdef0123456789abcdef", SID2 = "fedcba9876543210fedcba9876543210";
 assert.strictEqual(S.buildApiListQuery(apiCfg, [SID1, SID2]), [
   '(source="/var/sg/log/pods/spl-banking-*log" OR source="/var/my/log/pods/spl-banking-*log") earliest=-24h',
-  '"/api" "URI"',
+  '"/api" ("URI" OR "URL=" OR "Pattern=")',
   '| eval Country=case(match(source,"/sg/"), "SG", match(source,"/my/"), "MY", true(), "Other")',
   "| spath path=traceId output=JsonTraceId",
   "| spath path=sequence output=LogSequence",
@@ -197,9 +197,12 @@ assert.strictEqual(S.buildApiListQuery(apiCfg, [SID1, SID2]), [
   '| rex field=_raw "\\[[^\\]]+\\]\\s+\\[(?<RawSessionId>[a-fA-F0-9]{32})\\]"',
   "| eval SessionId=coalesce(RawSessionId, JsonTraceId)",
   "| eval Message=coalesce(JsonMessage, _raw)",
-  '| rex field=_raw "(?i)\\bURI\\s*:\\s*(?<URI>https?://[^\\s\\]\\}\\"]+)"',
-  '| rex field=URI "^https?://[^/]+(?<API>/[^?#]+)"',
+  '| rex field=Message "(?i)\\bURI\\s*:\\s*https?://[^/]+(?<URI_API>/[^\\s\\]\\}\\",]+)"',
+  '| rex field=Message "(?i)\\bURL\\s*=\\s*(?<URL_API>/[^\\s\\]\\}\\",]+)"',
+  '| rex field=Message "(?i)\\bPattern\\s*=\\s*(?<Pattern_API>/[^\\s\\]\\}\\",]+)"',
+  "| eval API=coalesce(URI_API, URL_API, Pattern_API)",
   '| rex field=API "^/(?<ServiceName>[^/]+)"',
+  '| eval ServiceName=if(match(API, "(?i)/auth/token(?:/|$)"), ServiceName . "[CAA]", ServiceName)',
   '| eval Direction=if(match(API, "^/aa/bb/api/"), "WEB -> BE", "BE -> " . upper(ServiceName))',
   "| where isnotnull(SessionId) AND isnotnull(API)",
   '| eval SortSequence=if(Country="MY", tonumber(LogSequence), null())',
@@ -288,5 +291,23 @@ assert.strictEqual(S.buildCompareQuery(sides, [SID1], "request").split("\n")[1],
 assert.strictEqual(S.buildCompareQuery(sides, [SID1]), S.buildCompareQuery(sides, [SID1], "request"));
 assert.strictEqual(S.buildCompareQuery(Object.assign({}, sides, { compareResponseTerms: [""] }), [SID1], "response"), "");
 assert.strictEqual(S.compareTermsKey("response"), "compareResponseTerms");
+
+// API list terms: "a OR b" in one term is an OR group; plain terms stay quoted alone.
+const orQ = (t) => S.buildApiListQuery(Object.assign({}, apiCfg, { apiTerms: t }), [SID1]).split("\n")[1];
+assert.strictEqual(orQ(["/api", ' URI  OR "URL=" OR Pattern= ']), '"/api" ("URI" OR "URL=" OR "Pattern=")');
+assert.strictEqual(orQ(["ORDER", "x or y"]), '"ORDER" "x or y"'); // only " OR " in capitals splits
+// The rex patterns match the three log styles (Splunk's (?<name>) is JS's (?<name>) too).
+const apiRex = S.buildApiListQuery(apiCfg, [SID1]).split("\n").filter((l) => l.startsWith("| rex field=Message"))
+  .map((l) => new RegExp(l.match(/"(.*)"$/)[1].replace(/\\"/g, '"').replace("(?i)", ""), "i"));
+const apiOf = (msg) => { for (const re of apiRex) { const m = re.exec(msg); if (m) return Object.values(m.groups)[0]; } return null; };
+assert.strictEqual(apiOf('URI : https://api.example.test/cardsvc/v1/check?x=1, "Method"'), "/cardsvc/v1/check?x=1");
+assert.strictEqual(apiOf("call done URL=/aa/bb/api/apply status=200"), "/aa/bb/api/apply");
+assert.strictEqual(apiOf('{"Pattern=/items/{id}"}'), "/items/{id");
+assert.strictEqual(apiOf("no api here"), null);
+
+// The token test: /auth/token at the end or followed by "/", any case.
+const tokenRe = /\/auth\/token(?:\/|$)/i;
+assert.ok(tokenRe.test("/cardsvc/auth/token") && tokenRe.test("/cardsvc/AUTH/Token/refresh"));
+assert.ok(!tokenRe.test("/cardsvc/auth/tokens") && !tokenRe.test("/cardsvc/auth/token?x=1"));
 
 console.log("splunk.test.js: all passed");

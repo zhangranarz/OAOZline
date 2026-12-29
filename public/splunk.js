@@ -14,7 +14,8 @@
     terms: [""], // extra search terms (e.g. the Session ID); each is quoted, all must match (AND)
     sessionIds: [""], // searchBy "session": each is quoted, any can match (OR), then where in(SessionId, ...)
     sessionTerms: [""], // Session Id search (Application Trace): each is quoted, any can match (OR)
-    apiTerms: ["/api", "URI"], // API list search (Application Trace): each is quoted, all must match
+    apiTerms: ["/api", "URI OR URL= OR Pattern="], // API list search (Application Trace): each is quoted, all
+                                                 // must match; "a OR b" in one term = ("a" OR "b")
     compareTerms: ["Request body"], // Compare API, Request (Application Trace): each is quoted, all must match
     compareResponseTerms: ["Response body"], // Compare API, Response: each is quoted, all must match
     compareSide: "request", // what Application Analysis compares: "request", "response" or "both"
@@ -282,6 +283,11 @@
    * order, with the API path and its direction. sessionIds null = a placeholder for display.
    * Empty when no source is selected (or sessionIds is an empty list).
    */
+  // A term with " OR " in it: each part quoted, any can match, e.g. ("URI" OR "URL=" OR "Pattern=").
+  function orTerm(t) {
+    const parts = t.split(/\s+OR\s+/).map((x) => x.trim().replace(/^"(.*)"$/, "$1")).filter(Boolean);
+    return parts.length > 1 ? "(" + parts.map(quote).join(" OR ") + ")" : quote(parts[0] || t);
+  }
   const SESSION_PLACEHOLDER = "<Session Ids from the first query>";
   function buildApiListQuery(config, sessionIds) {
     const rows = activeRows(config);
@@ -293,7 +299,7 @@
     const msgField = String(config.jsonMessageField || "").trim();
     const json = jsonCountries(rows);
     const p = [search];
-    if (terms.length) p.push(terms.map(quote).join(" "));
+    if (terms.length) p.push(terms.map(orTerm).join(" "));
     p.push(countryEval(rows));
     if (traceField) p.push("| spath path=" + spathPath(traceField) + " output=JsonTraceId");
     const bySeq = json.length && seqField;
@@ -302,9 +308,14 @@
     p.push('| rex field=_raw "' + sessionIdRex(config, true) + '"');
     p.push("| eval SessionId=" + (traceField ? "coalesce(RawSessionId, JsonTraceId)" : "RawSessionId"));
     p.push("| eval Message=" + (msgField ? "coalesce(JsonMessage, _raw)" : "_raw"));
-    p.push('| rex field=_raw "(?i)\\bURI\\s*:\\s*(?<URI>https?://[^\\s\\]\\}\\"]+)"');
-    p.push('| rex field=URI "^https?://[^/]+(?<API>/[^?#]+)"');
+    // API: the path after "URI : https://host", "URL=" or "Pattern=", whichever the line has.
+    p.push('| rex field=Message "(?i)\\bURI\\s*:\\s*https?://[^/]+(?<URI_API>/[^\\s\\]\\}\\",]+)"');
+    p.push('| rex field=Message "(?i)\\bURL\\s*=\\s*(?<URL_API>/[^\\s\\]\\}\\",]+)"');
+    p.push('| rex field=Message "(?i)\\bPattern\\s*=\\s*(?<Pattern_API>/[^\\s\\]\\}\\",]+)"');
+    p.push("| eval API=coalesce(URI_API, URL_API, Pattern_API)");
     p.push('| rex field=API "^/(?<ServiceName>[^/]+)"');
+    // Token calls are marked on the service, e.g. CARDSVC[CAA] for /cardsvc/auth/token.
+    p.push('| eval ServiceName=if(match(API, "(?i)/auth/token(?:/|$)"), ServiceName . "[CAA]", ServiceName)');
     const web = String(config.webApiPattern || "").trim();
     const webLabel = String(config.webApiLabel == null ? "WEB -> BE" : config.webApiLabel).trim() || "WEB -> BE";
     const prefix = config.beApiPrefix == null ? "BE -> " : String(config.beApiPrefix);

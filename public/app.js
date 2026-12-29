@@ -93,7 +93,7 @@ function buildSessionSearch(panel) {
     '<div id="app-more-fields" class="uri-fields" hidden>' +
     '<div class="uri-box spaced">' +
     '  <strong>API list</strong> <span class="hint">(second search: the API calls of the Session Ids found)</span>' +
-    '  <label id="app-api-terms-label" class="spaced">API search terms <span class="hint">(each is added in "quotes", all must match)</span></label>' +
+    '  <label id="app-api-terms-label" class="spaced">API search terms <span class="hint">(each is added in "quotes", all must match; "a OR b" in one box = either)</span></label>' +
     '  <ul id="app-api-term-rows" class="term-list" aria-labelledby="app-api-terms-label"></ul>' +
     '  <button id="app-api-term-add" class="ghost" type="button">+ Add term</button>' +
     '  <div class="fields spaced">' +
@@ -559,6 +559,8 @@ function createTrace(o) {
           if (!Array.isArray(cfg.terms)) merged.terms = [String(cfg.filter || "")];
           delete merged.filter;
           if (!merged.terms.length) merged.terms = [""];
+          // API list: the old "URI" term now also finds "URL=" and "Pattern=" lines.
+          if (Array.isArray(merged.apiTerms)) merged.apiTerms = merged.apiTerms.map((t) => (String(t).trim() === "URI" ? "URI OR URL= OR Pattern=" : t));
           return merged;
         }
       }
